@@ -61,6 +61,10 @@
    again. NTFS spellings of ``.git``, such as ``.git:foo`` and ``git~1``,
    are still rejected. (Jelmer Vernooĳ, #2597)
 
+ * Read split-index files: merge the shared ``sharedindex.<hash>`` entries
+   with the main index's replace/delete bitmaps. Writing collapses the
+   split index back to a self-contained index. (Jelmer Vernooĳ, #2511)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

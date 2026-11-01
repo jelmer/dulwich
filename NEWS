@@ -38,6 +38,10 @@
  * Fix ``apply_delta`` accepting a delta with an extra copy or insert
    op at the end that doesn't fit in the target. (Mehmet Akif Çoşkun)
 
+ * Read split-index files: merge the shared ``sharedindex.<hash>`` entries
+   with the main index's replace/delete bitmaps. Writing collapses the
+   split index back to a self-contained index. (Jelmer Vernooĳ, #2511)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

@@ -20,6 +20,10 @@
  * Fix ``porcelain.revert`` raising ``KeyError`` instead of reporting the
    conflicts when the revert does not apply cleanly. (Jelmer Vernooĳ)
 
+ * ``porcelain.add`` now stages changes to tracked files that match
+   ``.gitignore``, as git does; ignore rules only apply to untracked files.
+   (Jay Hemnani)
+
  * Reject pack indexes whose fanout claims more than 2**31-1 objects on
    32-bit platforms with AssertionError rather than OverflowError.
    Reported by @lenix123. (Jelmer Vernooĳ, #2574)

@@ -55,9 +55,6 @@ from .utils import (
     run_git_or_fail,
 )
 
-if sys.platform == "win32":
-    import ctypes
-
 # Number of ports to try before giving up on starting git-daemon. Each
 # attempt uses a fresh port, so this only needs to absorb collisions with
 # other tests starting concurrently.
@@ -648,10 +645,15 @@ class DulwichTCPClientTest(CompatTestCase, DulwichClientTestBase):
         if pid is None:
             pid = self.process.pid
         if sys.platform == "win32":
-            PROCESS_TERMINATE = 1
-            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
-            ctypes.windll.kernel32.TerminateProcess(handle, -1)
-            ctypes.windll.kernel32.CloseHandle(handle)
+            # git-daemon serves each connection from a child upload-pack /
+            # receive-pack process that keeps server_new.export open. Killing
+            # only the daemon leaves those children holding the file, which
+            # blocks the tearDown rmtree with a sharing violation, so kill the
+            # whole tree with taskkill /T rather than just the parent.
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+            )
         else:
             with suppress(OSError):
                 os.kill(pid, signal.SIGKILL)

@@ -100,6 +100,7 @@ import copy
 import functools
 import logging
 import os
+import re
 import select
 import socket
 import subprocess
@@ -904,24 +905,21 @@ class _v1ReceivePackHeader:
             yield None
 
 
-# Bytes passed through unchanged when sanitising sideband progress/error
-# messages: TAB, LF, CR, BS (used by progress to redraw a line) and the
-# printable-ASCII range. Everything else (notably ESC = 0x1b, which starts
-# ANSI control sequences) is replaced with ``?`` so a hostile remote cannot
-# clear the terminal, change its title or inject colour via sideband text.
-_SIDEBAND_SAFE_BYTES = frozenset((0x08, 0x09, 0x0A, 0x0D, *range(0x20, 0x7F)))
+# Match C0 and C1 controls and DEL, allowing BS, TAB, LF, and CR for progress
+# formatting. Surrogateescape maps malformed UTF-8 bytes to U+DC80..U+DCFF.
+_SIDEBAND_UNSAFE_CHARS = re.compile(
+    "[\x00-\x07\x0b\x0c\x0e-\x1f\x7f-\x9f\udc80-\udcff]"
+)
 
 
 def _sanitize_sideband_message(data: bytes) -> bytes:
-    """Replace terminal control bytes in sideband data with ``?``.
+    """Replace terminal controls and malformed UTF-8 bytes with ``?``.
 
-    Mirrors git's ``sideband.c`` ``maybe_colorize_sideband``/``SIDEBAND_HIDE``
-    handling (CVE-2024-52005): the remote controls the bytes written to the
-    user's terminal, so escape sequences must not pass through.
+    Decode before filtering so UTF-8 continuation bytes are interpreted as
+    part of their character.
     """
-    if all(b in _SIDEBAND_SAFE_BYTES for b in data):
-        return data
-    return bytes(b if b in _SIDEBAND_SAFE_BYTES else 0x3F for b in data)
+    message = data.decode("utf-8", "surrogateescape")
+    return _SIDEBAND_UNSAFE_CHARS.sub("?", message).encode("utf-8")
 
 
 def _read_side_band64k_data(pkt_seq: Iterable[bytes]) -> Iterator[tuple[int, bytes]]:

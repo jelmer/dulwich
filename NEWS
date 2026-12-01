@@ -1,5 +1,8 @@
 1.2.22	2026-11-24
 
+ * Preserve UTF-8 text in sideband progress and fatal error messages
+   while filtering terminal control characters. (Jelmer Vernooĳ, #2603)
+
  * Preserve indentation in ``stripspace`` and only treat a comment
    character at the very start of a line as a comment. ``dulwich commit``
    no longer unindents editor messages.

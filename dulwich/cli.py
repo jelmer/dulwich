@@ -8073,6 +8073,76 @@ class cmd_hook(SuperCommand):
     }
 
 
+class cmd_bugreport(Command):
+    """Collect information for user to file a bug report."""
+
+    def run(self, argv: Sequence[str]) -> int | None:
+        """Execute the bugreport command."""
+        import datetime
+        import platform
+
+        from . import __version__
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument(
+            "-o",
+            "--output-directory",
+            default=".",
+            help="Directory to place the bug report file in",
+        )
+        parser.add_argument(
+            "-s",
+            "--suffix",
+            default="%Y-%m-%d-%H%M",
+            help="Specify an alternate suffix for the bugreport name",
+        )
+        args = parser.parse_args(argv)
+
+        suffix = datetime.datetime.now().strftime(args.suffix)
+        filename = f"git-bugreport-{suffix}.txt"
+        out_dir = os.path.abspath(args.output_directory)
+        os.makedirs(out_dir, exist_ok=True)
+        report_path = os.path.join(out_dir, filename)
+
+        hooks: list[str] = []
+        try:
+            with porcelain.open_repo_closing(".") as repo:
+                hooks_dir = os.path.join(repo.controldir(), "hooks")
+                if os.path.isdir(hooks_dir):
+                    hooks = sorted(
+                        name
+                        for name in os.listdir(hooks_dir)
+                        if not name.endswith(".sample")
+                        and os.path.isfile(os.path.join(hooks_dir, name))
+                    )
+        except Exception:
+            pass
+
+        hooks_text = "\n".join(hooks) if hooks else "not run from a git repository or no enabled hooks"
+        version_str = ".".join(str(v) for v in __version__)
+        report = (
+            "Thank you for filling out a Git bug report!\n"
+            "Please answer the following questions to help us understand your issue.\n\n"
+            "What did you do before the bug happened? (Steps to reproduce your issue)\n\n"
+            "What did you expect to happen? (Expected behavior)\n\n"
+            "What happened instead? (Actual behavior)\n\n"
+            "Anything else you want to add:\n\n"
+            "Please review the rest of the bug report below.\n"
+            "You can delete any lines not relevant to your issue.\n\n"
+            "[System Info]\n"
+            f"dulwich version: {version_str}\n"
+            f"python: {sys.version.split()[0]}\n"
+            f"platform: {platform.platform()}\n"
+            f"uname: {platform.uname().system} {platform.uname().release} {platform.uname().machine}\n\n"
+            "[Enabled Hooks]\n"
+            f"{hooks_text}\n"
+        )
+        with open(report_path, "w", encoding="utf-8") as f:
+            f.write(report)
+        print(f"Created new report at '{report_path}'.")
+        return 0
+
+
 commands = {
     "add": cmd_add,
     "am": cmd_am,
@@ -8082,6 +8152,7 @@ commands = {
     "bisect": cmd_bisect,
     "blame": cmd_blame,
     "branch": cmd_branch,
+    "bugreport": cmd_bugreport,
     "bundle": cmd_bundle,
     "cat-file": cmd_cat_file,
     "check-ignore": cmd_check_ignore,

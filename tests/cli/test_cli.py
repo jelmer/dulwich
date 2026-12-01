@@ -5634,5 +5634,24 @@ class LfsCommandTest(DulwichCliTestCase):
         self.assertEqual(pointer.decode(), stdout)
 
 
+class BugreportTests(TestCase):
+    def test_bugreport_creates_file(self):
+        import contextlib
+
+        with tempfile.TemporaryDirectory() as out_dir:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                result = cli.main(["bugreport", "-o", out_dir, "-s", "test-suffix"])
+            self.assertEqual(0, result)
+            report_path = os.path.join(out_dir, "git-bugreport-test-suffix.txt")
+            self.assertIn(report_path, buf.getvalue())
+            self.assertTrue(os.path.exists(report_path))
+            with open(report_path, encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("[System Info]", content)
+            self.assertIn("dulwich version:", content)
+            self.assertIn("[Enabled Hooks]", content)
+
+
 if __name__ == "__main__":
     unittest.main()

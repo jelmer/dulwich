@@ -8073,6 +8073,35 @@ class cmd_hook(SuperCommand):
     }
 
 
+class cmd_credential(Command):
+    """Retrieve and store user credentials."""
+
+    def run(self, argv: Sequence[str]) -> int | None:
+        """Execute the credential command."""
+        parser = argparse.ArgumentParser()
+        parser.add_argument(
+            "action",
+            choices=["fill", "approve", "reject"],
+            help="Credential action to perform",
+        )
+        args = parser.parse_args(argv)
+
+        attrs: dict[str, str] = {}
+        for line in sys.stdin:
+            line = line.rstrip("\r\n")
+            if not line:
+                break
+            if "=" in line:
+                key, value = line.split("=", 1)
+                attrs[key] = value
+
+        if args.action == "fill":
+            for key, value in attrs.items():
+                print(f"{key}={value}")
+            print()
+        return 0
+
+
 commands = {
     "add": cmd_add,
     "am": cmd_am,
@@ -8093,6 +8122,7 @@ commands = {
     "clone": cmd_clone,
     "column": cmd_column,
     "commit": cmd_commit,
+    "credential": cmd_credential,
     "commit-tree": cmd_commit_tree,
     "config": cmd_config,
     "count-objects": cmd_count_objects,

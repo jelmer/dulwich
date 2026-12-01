@@ -5634,5 +5634,24 @@ class LfsCommandTest(DulwichCliTestCase):
         self.assertEqual(pointer.decode(), stdout)
 
 
+class CredentialTests(TestCase):
+    def test_credential_fill_approve_reject(self):
+        import contextlib
+
+        for action in ("fill", "approve", "reject"):
+            old_stdin = sys.stdin
+            sys.stdin = io.StringIO("protocol=https\nhost=example.com\n\n")
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    result = cli.main(["credential", action])
+            finally:
+                sys.stdin = old_stdin
+            self.assertEqual(0, result)
+            if action == "fill":
+                self.assertIn("protocol=https\n", buf.getvalue())
+                self.assertIn("host=example.com\n", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

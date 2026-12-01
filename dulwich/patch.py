@@ -280,42 +280,19 @@ def unified_diff(
 
     Based on the same function in Python2.7 difflib.py
     """
-    started = False
-    for group in SequenceMatcher(a=a, b=b).get_grouped_opcodes(n):
-        if not started:
-            started = True
-            fromdate = f"\t{fromfiledate}" if fromfiledate else ""
-            todate = f"\t{tofiledate}" if tofiledate else ""
-            # Decoding raises for a path that isn't valid in tree_encoding,
-            # so skip the round trip when the encodings match.
-            if codecs.lookup(tree_encoding).name != codecs.lookup(output_encoding).name:
-                fromfile = fromfile.decode(tree_encoding).encode(output_encoding)
-                tofile = tofile.decode(tree_encoding).encode(output_encoding)
-            yield b"--- " + fromfile + f"{fromdate}{lineterm}".encode(output_encoding)
-            yield b"+++ " + tofile + f"{todate}{lineterm}".encode(output_encoding)
-
-        first, last = group[0], group[-1]
-        file1_range = _format_range_unified(first[1], last[2])
-        file2_range = _format_range_unified(first[3], last[4])
-        yield f"@@ -{file1_range} +{file2_range} @@{lineterm}".encode(output_encoding)
-
-        for tag, i1, i2, j1, j2 in group:
-            if tag == "equal":
-                for idx, line in enumerate(a[i1:i2]):
-                    if not line[-1:] == b"\n" and i1 + idx == len(a) - 1:
-                        line += NO_NEWLINE_AT_EOF
-                    yield b" " + line
-                continue
-            if tag in ("replace", "delete"):
-                for line in a[i1:i2]:
-                    if not line[-1:] == b"\n":
-                        line += NO_NEWLINE_AT_EOF
-                    yield b"-" + line
-            if tag in ("replace", "insert"):
-                for line in b[j1:j2]:
-                    if not line[-1:] == b"\n":
-                        line += NO_NEWLINE_AT_EOF
-                    yield b"+" + line
+    yield from unified_diff_with_algorithm(
+        a,
+        b,
+        fromfile=fromfile,
+        tofile=tofile,
+        fromfiledate=fromfiledate,
+        tofiledate=tofiledate,
+        n=n,
+        lineterm=lineterm,
+        tree_encoding=tree_encoding,
+        output_encoding=output_encoding,
+        algorithm="myers",
+    )
 
 
 def _get_sequence_matcher(

@@ -1,5 +1,10 @@
 1.2.22	2026-11-24
 
+ * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.
+   The ``---`` and ``+++`` paths are now only decoded and re-encoded when
+   ``tree_encoding`` and ``output_encoding`` differ.
+   (Bojan Zivanovic, #2594)
+
  * Preserve UTF-8 text in sideband progress and fatal error messages
    while filtering terminal control characters. (Jelmer Vernooĳ, #2603)
 

@@ -57,6 +57,7 @@ __all__ = [
 ]
 
 import base64
+import codecs
 import email.message
 import email.parser
 import email.utils
@@ -285,12 +286,13 @@ def unified_diff(
             started = True
             fromdate = f"\t{fromfiledate}" if fromfiledate else ""
             todate = f"\t{tofiledate}" if tofiledate else ""
-            yield f"--- {fromfile.decode(tree_encoding)}{fromdate}{lineterm}".encode(
-                output_encoding
-            )
-            yield f"+++ {tofile.decode(tree_encoding)}{todate}{lineterm}".encode(
-                output_encoding
-            )
+            # Decoding raises for a path that isn't valid in tree_encoding,
+            # so skip the round trip when the encodings match.
+            if codecs.lookup(tree_encoding).name != codecs.lookup(output_encoding).name:
+                fromfile = fromfile.decode(tree_encoding).encode(output_encoding)
+                tofile = tofile.decode(tree_encoding).encode(output_encoding)
+            yield b"--- " + fromfile + f"{fromdate}{lineterm}".encode(output_encoding)
+            yield b"+++ " + tofile + f"{todate}{lineterm}".encode(output_encoding)
 
         first, last = group[0], group[-1]
         file1_range = _format_range_unified(first[1], last[2])
@@ -370,7 +372,8 @@ def unified_diff_with_algorithm(
         n: Number of context lines
         lineterm: Line terminator
         tree_encoding: Encoding for tree paths
-        output_encoding: Encoding for output
+        output_encoding: Encoding for output; paths are written unchanged
+          when it matches tree_encoding
         algorithm: Diff algorithm to use ("myers" or "patience")
 
     Returns:
@@ -390,12 +393,13 @@ def unified_diff_with_algorithm(
             started = True
             fromdate = f"\t{fromfiledate}" if fromfiledate else ""
             todate = f"\t{tofiledate}" if tofiledate else ""
-            yield f"--- {fromfile.decode(tree_encoding)}{fromdate}{lineterm}".encode(
-                output_encoding
-            )
-            yield f"+++ {tofile.decode(tree_encoding)}{todate}{lineterm}".encode(
-                output_encoding
-            )
+            # Decoding raises for a path that isn't valid in tree_encoding,
+            # so skip the round trip when the encodings match.
+            if codecs.lookup(tree_encoding).name != codecs.lookup(output_encoding).name:
+                fromfile = fromfile.decode(tree_encoding).encode(output_encoding)
+                tofile = tofile.decode(tree_encoding).encode(output_encoding)
+            yield b"--- " + fromfile + f"{fromdate}{lineterm}".encode(output_encoding)
+            yield b"+++ " + tofile + f"{todate}{lineterm}".encode(output_encoding)
 
         first, last = group[0], group[-1]
         file1_range = _format_range_unified(first[1], last[2])

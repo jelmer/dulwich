@@ -47,7 +47,6 @@ from .index import (
     validate_path,
     verify_tree_path,
 )
-from .object_store import iter_tree_contents
 from .objects import S_IFGITLINK, Blob, Commit, ObjectID, TreeEntry
 from .reflog import drop_reflog_entry, read_reflog
 from .refs import HEADREF, Ref
@@ -184,9 +183,7 @@ class Stash:
 
             # Update index entries from the stashed index tree
             tree_entry: TreeEntry
-            for tree_entry in iter_tree_contents(
-                self._repo.object_store, index_tree_id
-            ):
+            for tree_entry in self._repo.object_store.iter_tree_contents(index_tree_id):
                 assert (
                     tree_entry.path is not None
                     and tree_entry.mode is not None
@@ -221,7 +218,7 @@ class Stash:
         # Apply working tree changes from the stash
         safe_prefix: list[bytes] = []
         tree_entry2: TreeEntry
-        for tree_entry2 in iter_tree_contents(self._repo.object_store, stash_tree_id):
+        for tree_entry2 in self._repo.object_store.iter_tree_contents(stash_tree_id):
             assert (
                 tree_entry2.path is not None
                 and tree_entry2.mode is not None

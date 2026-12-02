@@ -36,7 +36,6 @@ from fastimport import commands, parser, processor
 from fastimport import errors as fastimport_errors
 
 from .index import commit_tree
-from .object_store import iter_tree_contents
 from .objects import ZERO_SHA, Blob, Commit, ObjectID, Tag
 from .refs import Ref
 
@@ -359,7 +358,7 @@ class GitImportProcessor(processor.ImportProcessor):  # type: ignore[misc,unused
                 path,
                 mode,
                 hexsha,
-            ) in iter_tree_contents(self.repo.object_store, tree_id):
+            ) in self.repo.object_store.iter_tree_contents(tree_id):
                 assert path is not None and mode is not None and hexsha is not None
                 self._contents[path] = (mode, hexsha)
 

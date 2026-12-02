@@ -169,7 +169,6 @@ if TYPE_CHECKING:
 
 from .attrs import AttributeValue, GitAttributes, Pattern
 from .filters import FilterBlobNormalizer, FilterContext, FilterRegistry
-from .object_store import iter_tree_contents
 from .objects import Blob, ObjectID
 from .patch import is_binary
 from .wildmatch import MalformedPattern
@@ -802,7 +801,7 @@ class TreeBlobNormalizer(BlobNormalizer):
         super().__init__(config_stack, git_attributes, core_eol, autocrlf, safecrlf)
         if tree:
             self.existing_paths = {
-                name for name, _, _ in iter_tree_contents(object_store, tree)
+                name for name, _, _ in object_store.iter_tree_contents(tree)
             }
         else:
             self.existing_paths = set()

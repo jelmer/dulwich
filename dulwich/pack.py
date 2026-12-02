@@ -181,6 +181,7 @@ if TYPE_CHECKING:
     from .bitmap import PackBitmap
     from .commit_graph import CommitGraph
     from .object_store import BaseObjectStore
+    from .objects import TreeEntry
     from .refs import Ref
 
 logger = logging.getLogger(__name__)
@@ -333,6 +334,38 @@ class ObjectContainer(Protocol):
         from .object_store import peel_sha
 
         return peel_sha(self, sha)
+
+    def iter_tree_contents(
+        self,
+        tree_id: "ObjectID",
+        include_trees: bool = False,
+        *,
+        max_depth: "int | None" = None,
+    ) -> "Iterator[TreeEntry]":
+        """Iterate the contents of a tree and all subtrees.
+
+        Iteration is depth-first pre-order, as in e.g. os.walk.
+
+        Args:
+          tree_id: SHA1 of the tree.
+          include_trees: If True, include tree objects in the iteration.
+          max_depth: Override the container's :attr:`max_tree_depth`.
+            Pass an explicit value to raise once a subtree nests past it;
+            ``None`` falls back to the container's configured cap.
+
+        Returns: Iterator over TreeEntry namedtuples for all the objects
+            in a tree.
+
+        Raises:
+          MaxTreeDepthExceeded: If the tree nests past the effective depth.
+        """
+        from .object_store import iter_tree_contents
+
+        if max_depth is None:
+            max_depth = self.max_tree_depth
+        return iter_tree_contents(
+            self, tree_id, include_trees=include_trees, max_depth=max_depth
+        )
 
     def get_commit_graph(self) -> "CommitGraph | None":
         """Get the commit graph for this object store.

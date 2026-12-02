@@ -3254,8 +3254,6 @@ def reset(
 
             case "mixed":
                 # Mixed reset: update HEAD and index, but leave working tree unchanged
-                from ..object_store import iter_tree_contents
-
                 # Open the index
                 config = r.get_config_stack()
                 index = r.open_index(config=config)
@@ -3265,7 +3263,7 @@ def reset(
                 index.clear()
 
                 # Populate index from the target tree
-                for entry in iter_tree_contents(r.object_store, tree.id):
+                for entry in r.object_store.iter_tree_contents(tree.id):
                     assert (
                         entry.mode is not None
                         and entry.sha is not None
@@ -4430,8 +4428,6 @@ def grep(
       max_depth: Maximum directory depth to search
       respect_ignores: Whether to respect .gitignore patterns
     """
-    from ..object_store import iter_tree_contents
-
     # Compile the pattern
     flags = re.IGNORECASE if ignore_case else 0
     try:
@@ -4475,7 +4471,7 @@ def grep(
             ]
 
         # Iterate through all files in the tree
-        for entry in iter_tree_contents(r.object_store, tree.id):
+        for entry in r.object_store.iter_tree_contents(tree.id):
             path, mode, sha = entry.path, entry.mode, entry.sha
             assert path is not None
             assert mode is not None

@@ -775,11 +775,26 @@ class ObjectStoreMaxTreeDepthTests(TestCase):
         # Passing a larger max_depth lifts the per-store cap for this call.
         self.assertEqual(1, len(list(store.iter_tree_contents(root, max_depth=100))))
 
-    def test_free_function_reads_store_attribute(self) -> None:
+    def test_free_function_ignores_store_attribute(self) -> None:
+        # The module-level iter_tree_contents is a low-level primitive that
+        # only honours an explicit max_depth. Callers that want the configured
+        # cap should go through the store's bound method.
         store = MemoryObjectStore()
         store.max_tree_depth = 3
         root = self._build_nested(store, 5)
-        self.assertRaises(MaxTreeDepthExceeded, list, iter_tree_contents(store, root))
+        self.assertEqual(1, len(list(iter_tree_contents(store, root))))
+
+    def test_callers_honor_store_attribute(self) -> None:
+        # Internal callers go through the store's bound method, so a store
+        # configured with a tight cap trips them on deeply nested trees.
+        from dulwich.submodule import iter_cached_submodules
+
+        store = MemoryObjectStore()
+        store.max_tree_depth = 3
+        root = self._build_nested(store, 5)
+        self.assertRaises(
+            MaxTreeDepthExceeded, list, iter_cached_submodules(store, root)
+        )
 
     def test_disk_store_picks_up_config(self) -> None:
         import shutil

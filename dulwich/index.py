@@ -141,7 +141,6 @@ from . import _deprecated_aliases
 from .errors import ChecksumMismatch
 from .file import GitFile, SharedPerm
 from .object_format import DEFAULT_OBJECT_FORMAT, ObjectFormat
-from .object_store import iter_tree_contents
 from .objects import (
     S_IFGITLINK,
     S_ISGITLINK,
@@ -1936,7 +1935,7 @@ def changes_from_tree(
     other_names = set(names)
 
     if tree is not None:
-        for name, mode, sha in iter_tree_contents(object_store, tree):
+        for name, mode, sha in object_store.iter_tree_contents(tree):
             assert name is not None and mode is not None and sha is not None
             try:
                 (other_sha, other_mode) = lookup_entry(name)
@@ -2649,7 +2648,7 @@ def build_index_from_tree(
     # directories, shared across the sorted iteration. See verify_leading_dirs.
     safe_prefix: list[bytes] = []
 
-    for entry in iter_tree_contents(object_store, tree_id):
+    for entry in object_store.iter_tree_contents(tree_id):
         assert (
             entry.path is not None and entry.mode is not None and entry.sha is not None
         )

@@ -283,7 +283,6 @@ def lfs_ls_files(
       List of (path, oid, size) tuples for LFS files
     """
     from ..lfs import LFSPointer
-    from ..object_store import iter_tree_contents
     from . import open_repo_closing
 
     with open_repo_closing(repo) as r:
@@ -304,7 +303,7 @@ def lfs_ls_files(
         lfs_files = []
 
         # Walk the tree
-        for path, mode, sha in iter_tree_contents(r.object_store, tree.id):
+        for path, mode, sha in r.object_store.iter_tree_contents(tree.id):
             assert path is not None
             assert mode is not None
             assert sha is not None

@@ -71,7 +71,6 @@ from .index import (
     get_path_element_validator,
     validate_path,
 )
-from .object_store import iter_tree_contents
 from .objects import S_ISGITLINK, Blob, Commit, ObjectID
 from .patch import write_blob_diff, write_object_diff
 from .repo import Repo
@@ -214,7 +213,7 @@ def diff_working_tree_to_tree(
     processed_paths = set()
 
     # Process files from the committed tree lazily
-    for entry in iter_tree_contents(repo.object_store, tree):
+    for entry in repo.object_store.iter_tree_contents(tree):
         assert (
             entry.path is not None and entry.mode is not None and entry.sha is not None
         )

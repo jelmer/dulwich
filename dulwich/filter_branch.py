@@ -34,7 +34,7 @@ from collections.abc import Callable, Sequence
 from typing import TypedDict
 
 from .index import Index, index_entry_from_tree_entry
-from .object_store import BaseObjectStore, iter_tree_contents
+from .object_store import BaseObjectStore
 from .objects import S_ISGITLINK, Commit, ObjectID, Tag, Tree
 from .refs import Ref, RefsContainer, local_tag_name
 
@@ -212,7 +212,7 @@ class CommitFilter:
                 read=False,
                 object_format=self.object_store.object_format,
             )
-            for entry in iter_tree_contents(self.object_store, tree_sha):
+            for entry in self.object_store.iter_tree_contents(tree_sha):
                 assert (
                     entry.path is not None
                     and entry.mode is not None

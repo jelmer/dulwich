@@ -690,7 +690,7 @@ class BaseObjectStore:
         tree_id: ObjectID,
         include_trees: bool = False,
         *,
-        max_depth: int | None = DEFAULT_MAX_TREE_DEPTH,
+        max_depth: int | None = None,
     ) -> Iterator[TreeEntry]:
         """Iterate the contents of a tree and all subtrees.
 
@@ -699,8 +699,8 @@ class BaseObjectStore:
         Args:
           tree_id: SHA1 of the tree.
           include_trees: If True, include tree objects in the iteration.
-          max_depth: Override the store's :attr:`max_tree_depth`. Pass
-            ``None`` to disable the cap entirely. The store's default
+          max_depth: Override the store's :attr:`max_tree_depth`. ``None``
+            (the default) falls back to the store's configured cap, which
             comes from ``core.maxTreeDepth``.
 
         Returns: Iterator over TreeEntry namedtuples for all the objects in a
@@ -4092,7 +4092,7 @@ def iter_commit_contents(
         # Iterate all contained files if path points to a dir, otherwise just get that
         # single file
         if isinstance(store[obj_id], Tree):
-            for entry in iter_tree_contents(store, obj_id):
+            for entry in store.iter_tree_contents(obj_id):
                 yield entry.in_path(path)
         else:
             yield TreeEntry(path, mode, obj_id)

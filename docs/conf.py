@@ -33,6 +33,7 @@ extensions = [
 ]
 
 autoclass_content = "both"
+autodoc_mock_imports = ["aiohttp", "fastimport"]
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ["templates"]
@@ -210,3 +211,17 @@ intersphinx_mapping = {
     "urllib3": ("http://urllib3.readthedocs.org/en/latest", None),
     "python": ("http://docs.python.org/3", None),
 }
+
+
+def _run_apidoc(_app) -> None:
+    from sphinx.ext import apidoc
+
+    docs_dir = os.path.dirname(os.path.abspath(__file__))
+    api_dir = os.path.join(docs_dir, "api")
+    if not os.path.exists(os.path.join(api_dir, "modules.txt")):
+        pkg_dir = os.path.abspath(os.path.join(docs_dir, "..", "dulwich"))
+        apidoc.main(["-feM", "-s", "txt", "-o", api_dir, pkg_dir])
+
+
+def setup(app) -> None:
+    app.connect("builder-inited", _run_apidoc)

@@ -690,7 +690,7 @@ class BaseObjectStore:
         tree_id: ObjectID,
         include_trees: bool = False,
         *,
-        max_depth: int | None = DEFAULT_MAX_TREE_DEPTH,
+        max_depth: int | None = None,
     ) -> Iterator[TreeEntry]:
         """Iterate the contents of a tree and all subtrees.
 
@@ -699,9 +699,9 @@ class BaseObjectStore:
         Args:
           tree_id: SHA1 of the tree.
           include_trees: If True, include tree objects in the iteration.
-          max_depth: Override the store's :attr:`max_tree_depth`. Pass
-            ``None`` to disable the cap entirely. The store's default
-            comes from ``core.maxTreeDepth``.
+          max_depth: Override the store's :attr:`max_tree_depth`. The
+            default, ``None``, uses the store's :attr:`max_tree_depth`,
+            which comes from ``core.maxTreeDepth``.
 
         Returns: Iterator over TreeEntry namedtuples for all the objects in a
             tree.
@@ -4017,7 +4017,9 @@ def iter_tree_contents(
       tree_id: SHA1 of the tree.
       include_trees: If True, include tree objects in the iteration.
       max_depth: Raise :class:`MaxTreeDepthExceeded` once a subtree nests
-        past this many levels.
+        past this many levels. If None, the store's
+        :attr:`max_tree_depth` applies (``core.maxTreeDepth``, default
+        :data:`DEFAULT_MAX_TREE_DEPTH`).
 
     Yields: TreeEntry namedtuples for all the objects in a tree.
 
@@ -4026,6 +4028,8 @@ def iter_tree_contents(
     """
     if tree_id is None:
         return
+    if max_depth is None:
+        max_depth = getattr(store, "max_tree_depth", DEFAULT_MAX_TREE_DEPTH)
     # Carry a depth alongside each queued entry so we can refuse deeply
     # nested trees without materializing them first.
     todo: list[tuple[int, TreeEntry]] = [(0, TreeEntry(b"", stat.S_IFDIR, tree_id))]

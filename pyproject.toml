@@ -45,7 +45,7 @@ sequoia = ["pysequoia>=0.1.35"]
 paramiko = ["paramiko"]
 colordiff = ["rich"]
 dev = [
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "mypy==2.4.1",
     "dissolve>=0.1.1",
     "codespell==2.4.3",

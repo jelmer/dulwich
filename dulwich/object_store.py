@@ -4029,7 +4029,7 @@ def iter_tree_contents(
     if tree_id is None:
         return
     if max_depth is None:
-        max_depth = getattr(store, "max_tree_depth", DEFAULT_MAX_TREE_DEPTH)
+        max_depth = store.max_tree_depth
     # Carry a depth alongside each queued entry so we can refuse deeply
     # nested trees without materializing them first.
     todo: list[tuple[int, TreeEntry]] = [(0, TreeEntry(b"", stat.S_IFDIR, tree_id))]

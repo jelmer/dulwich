@@ -4,6 +4,13 @@
    `iter_tree_contents`, so the `core.maxTreeDepth` cap is consulted on
    the default call. (Jelmer Vernooĳ)
 
+ * Write reftable files and ``tables.list`` through ``GitFile``, so each is
+   created via a lock file, fsynced, and atomically renamed into place, and
+   hold ``tables.list.lock`` across the whole read-modify-write like git. A
+   concurrent git reader can no longer see a truncated index or an
+   incompletely written table, and compare-and-swap ref updates read the
+   current value under the lock. (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

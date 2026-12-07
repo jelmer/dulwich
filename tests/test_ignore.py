@@ -463,6 +463,21 @@ class IgnoreFilterStackTests(TestCase):
 
 
 class IgnoreFilterManagerTests(TestCase):
+    def test_linked_worktree_uses_common_exclude(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with Repo.init(os.path.join(tmp_dir, "main"), mkdir=True) as repo:
+                repo.get_worktree().commit(
+                    message=b"Initial commit",
+                    author=b"Test <test@example.com>",
+                    committer=b"Test <test@example.com>",
+                )
+                Path(repo.controldir(), "info", "exclude").write_bytes(b"/excluded\n")
+                with Repo._init_new_working_directory(
+                    os.path.join(tmp_dir, "linked"), repo, mkdir=True
+                ) as linked_repo:
+                    manager = IgnoreFilterManager.from_repo(linked_repo)
+                    self.assertIs(True, manager.is_ignored("excluded"))
+
     def test_load_ignore(self) -> None:
         tmp_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp_dir)

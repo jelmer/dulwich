@@ -41,6 +41,7 @@ from dulwich.ignore import (
 )
 from dulwich.repo import Repo
 from dulwich.wildmatch import MalformedPattern
+from dulwich.worktree import add_worktree
 
 from . import TestCase
 
@@ -489,6 +490,25 @@ class IgnoreFilterManagerTests(TestCase):
         self.assertFalse(m.is_ignored("dir3"))
         self.assertTrue(m.is_ignored("dir3/"))
         self.assertTrue(m.is_ignored("dir3/bla"))
+
+    def test_info_exclude_applies_in_linked_worktree(self) -> None:
+        tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp_dir)
+        repo = Repo.init(os.path.join(tmp_dir, "repo"), mkdir=True)
+        self.addCleanup(repo.close)
+        repo.get_worktree().commit(
+            message=b"init",
+            committer=b"Test <test@nodomain.com>",
+            author=b"Test <test@nodomain.com>",
+        )
+        with open(os.path.join(repo.controldir(), "info", "exclude"), "wb") as f:
+            f.write(b"/vendored\n")
+        wt = add_worktree(repo, os.path.join(tmp_dir, "wt"), branch=b"work")
+        self.addCleanup(wt.close)
+        self.assertNotEqual(wt.controldir(), wt.commondir())
+
+        m = IgnoreFilterManager.from_repo(wt)
+        self.assertTrue(m.is_ignored("vendored/lib.c"))
 
     @skipIf(sys.platform == "win32", "requires symlink support")
     def test_symlinked_gitignore_is_not_followed(self) -> None:

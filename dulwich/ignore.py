@@ -695,7 +695,9 @@ class IgnoreFilterManager:
             config = repo.get_config_stack()
         global_filters = []
         for p in [
-            os.path.join(repo.controldir(), "info", "exclude"),
+            # Git reads info/exclude from the common directory, so it also
+            # applies in linked worktrees.
+            os.path.join(repo.commondir(), "info", "exclude"),
             default_user_ignore_filter_path(config),
         ]:
             with suppress(OSError):

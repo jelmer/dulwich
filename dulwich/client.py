@@ -4372,6 +4372,58 @@ def _buffer_or_stream(data: Iterator[bytes], limit: int) -> bytes | Iterator[byt
     return stream()
 
 
+def _get_extra_headers(
+    config: Config,
+    url: str | None,
+    *,
+    warn: bool = False,
+) -> tuple[dict[str, str], set[str]]:
+    """Collect matching ``http.extraHeader`` values and URL-scoped header names."""
+    headers: dict[str, str] = {}
+    url_scoped_names: set[str] = set()
+    for section in _urlmatch_http_sections(config, url):
+        try:
+            extra_headers = config.get_multivar(section, b"extraHeader")
+        except KeyError:
+            continue
+
+        is_url_scoped = len(section) > 1
+        for extra_header in extra_headers:
+            if not extra_header:
+                if warn:
+                    logger.warning("Ignoring empty http.extraHeader value")
+                continue
+            if b": " not in extra_header:
+                if warn:
+                    logger.warning(
+                        "Ignoring invalid http.extraHeader value %r (missing ': ' separator)",
+                        extra_header,
+                    )
+                continue
+            header_name, header_value = extra_header.split(b": ", 1)
+            try:
+                decoded_name = header_name.decode("utf-8")
+                decoded_value = header_value.decode("utf-8")
+            except UnicodeDecodeError as e:
+                if warn:
+                    logger.warning(
+                        "Ignoring http.extraHeader with invalid UTF-8: %s", e
+                    )
+                continue
+            for existing in list(headers):
+                if (
+                    existing.lower() == decoded_name.lower()
+                    and existing != decoded_name
+                ):
+                    del headers[existing]
+            headers[decoded_name] = decoded_value
+            if is_url_scoped:
+                url_scoped_names.add(decoded_name.lower())
+            else:
+                url_scoped_names.discard(decoded_name.lower())
+    return headers, url_scoped_names
+
+
 def default_urllib3_manager(
     config: Config | None,
     pool_manager_cls: type | None = None,
@@ -4472,36 +4524,16 @@ def default_urllib3_manager(
         user_agent = default_user_agent_string()
 
     headers = {"User-agent": user_agent}
+    url_scoped_extra_headers: set[str] = set()
 
     # Check for extra headers in config with URL matching
     if config is not None:
-        # Apply extra headers from least specific to most specific
-        for section in _urlmatch_http_sections(config, base_url):
-            try:
-                extra_headers = config.get_multivar(section, b"extraHeader")
-            except KeyError:
-                continue
+        extra_headers_dict, url_scoped_extra_headers = _get_extra_headers(
+            config, base_url, warn=True
+        )
+        headers.update(extra_headers_dict)
 
-            for extra_header in extra_headers:
-                if not extra_header:
-                    logger.warning("Ignoring empty http.extraHeader value")
-                    continue
-                if b": " not in extra_header:
-                    logger.warning(
-                        "Ignoring invalid http.extraHeader value %r (missing ': ' separator)",
-                        extra_header,
-                    )
-                    continue
-                # Parse the header (format: "Header-Name: value")
-                header_name, header_value = extra_header.split(b": ", 1)
-                try:
-                    headers[header_name.decode("utf-8")] = header_value.decode("utf-8")
-                except UnicodeDecodeError as e:
-                    logger.warning(
-                        "Ignoring http.extraHeader with invalid UTF-8: %s", e
-                    )
-
-    kwargs: dict[str, str | float | None] = {
+    kwargs: dict[str, Any] = {
         "ca_certs": ca_certs,
     }
 
@@ -4521,6 +4553,14 @@ def default_urllib3_manager(
         kwargs["cert_reqs"] = "CERT_REQUIRED"
 
     import urllib3
+
+    if url_scoped_extra_headers:
+        kwargs["retries"] = urllib3.Retry(
+            remove_headers_on_redirect=(
+                urllib3.Retry.DEFAULT_REMOVE_HEADERS_ON_REDIRECT
+                | url_scoped_extra_headers
+            )
+        )
 
     # Check for proxy authentication method configuration
     proxy_auth_method: str | None = None
@@ -5447,6 +5487,10 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             self._auth_origin = self._origin(base_url)
 
         self.config = config
+        self._initial_extra_headers: set[str] = set()
+        if config is not None:
+            initial_extra, _ = _get_extra_headers(config, base_url)
+            self._initial_extra_headers = {k.lower() for k in initial_extra}
 
         super().__init__(
             base_url=base_url,
@@ -5491,6 +5535,12 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
         import urllib3.exceptions
 
         req_headers = dict(self.pool_manager.headers)
+        if self.config is not None:
+            for key in list(req_headers):
+                if key.lower() in self._initial_extra_headers:
+                    del req_headers[key]
+            extra_headers, _ = _get_extra_headers(self.config, url)
+            req_headers.update(extra_headers)
         if headers is not None:
             req_headers.update(headers)
         req_headers["Pragma"] = "no-cache"

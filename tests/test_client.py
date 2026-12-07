@@ -2206,6 +2206,103 @@ class HttpGitClientTests(TestCase):
         for url, hdrs in pm.requests:
             self.assertEqual("Basic dXNlcjpzZWNyZXQ=", auth_header(hdrs), url)
 
+    def test_extra_headers_scoped_across_redirects(self) -> None:
+        from urllib3.response import HTTPResponse
+
+        tail = "info/refs?service=git-upload-pack"
+        refs_data = (
+            b"001e# service=git-upload-pack\n00000032"
+            b"fb2bebf4919a011f0fd7cec085443d0031228e76 HEAD\n0000"
+        )
+
+        class PoolManagerMock:
+            def __init__(
+                self, initial_headers: dict[str, str], redirect_location: str
+            ) -> None:
+                self.headers = dict(initial_headers)
+                self._redirect_location = redirect_location
+                self.requests: list[tuple[str, dict[str, str]]] = []
+
+            def request(
+                self,
+                method,
+                url,
+                fields=None,
+                headers=None,
+                redirect=True,
+                preload_content=True,
+                **kwargs,
+            ):
+                self.requests.append((url, dict(headers or {})))
+                if method == "POST":
+                    body = b"0000"
+                    content_type = "application/x-git-upload-pack-result"
+                    request_url = url
+                else:
+                    body = refs_data
+                    content_type = "application/x-git-upload-pack-advertisement"
+                    request_url = self._redirect_location
+                return HTTPResponse(
+                    body=BytesIO(body),
+                    headers={"Content-Type": content_type},
+                    request_method=method,
+                    request_url=request_url,
+                    preload_content=preload_content,
+                    status=200,
+                )
+
+        config = ConfigDict()
+        config.set((b"http",), b"extraHeader", b"X-Global: global-val")
+        config.set(
+            (b"http", b"https://example.com/org-a/"),
+            b"extraHeader",
+            b"Authorization: Bearer org-a-token",
+        )
+        config.add(
+            (b"http", b"https://example.com/org-a/"),
+            b"extraHeader",
+            b"X-Private-Token: secret-token",
+        )
+        config.set(
+            (b"http", b"https://other.example/"),
+            b"extraHeader",
+            b"X-Other: other-val",
+        )
+
+        base_url = "https://example.com/org-a/repo.git/"
+        real_pm = default_urllib3_manager(config, base_url=base_url)
+        retries = real_pm.connection_pool_kw["retries"]
+        self.assertIn("x-private-token", retries.remove_headers_on_redirect)
+        self.assertIn("authorization", retries.remove_headers_on_redirect)
+
+        # Cross-origin redirect drops origin-scoped extraHeader values.
+        pm = PoolManagerMock(
+            dict(real_pm.headers), "https://other.example/repo.git/" + tail
+        )
+        c = HttpGitClient(base_url, config=config, pool_manager=pm)
+        c._discover_references(b"git-upload-pack", base_url)
+        c._smart_request("git-upload-pack", "https://other.example/repo.git/", b"0000")
+        post_url, post_hdrs = pm.requests[-1]
+        self.assertIn("other.example", post_url)
+        self.assertNotIn("Authorization", post_hdrs)
+        self.assertNotIn("X-Private-Token", post_hdrs)
+        self.assertEqual("global-val", post_hdrs.get("X-Global"))
+        self.assertEqual("other-val", post_hdrs.get("X-Other"))
+
+        # Same-host redirect outside the configured path prefix also drops scoped headers.
+        pm_path = PoolManagerMock(
+            dict(real_pm.headers), "https://example.com/org-b/repo.git/" + tail
+        )
+        c_path = HttpGitClient(base_url, config=config, pool_manager=pm_path)
+        c_path._discover_references(b"git-upload-pack", base_url)
+        c_path._smart_request(
+            "git-upload-pack", "https://example.com/org-b/repo.git/", b"0000"
+        )
+        _, path_hdrs = pm_path.requests[-1]
+        self.assertNotIn("Authorization", path_hdrs)
+        self.assertNotIn("X-Private-Token", path_hdrs)
+        self.assertEqual("global-val", path_hdrs.get("X-Global"))
+
     def test_smart_request_content_type_with_directive_check(self) -> None:
         from urllib3.response import HTTPResponse
 

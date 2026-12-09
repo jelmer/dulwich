@@ -1290,6 +1290,42 @@ class MultiAckDetailedGraphWalkerImplTestCase(AckGraphWalkerImplTestCase):
         # PACK will still not be sent.
         self.assertFalse(self._walker.pack_sent)
 
+    def test_multi_ack_stateless_nodone_partial_common(self) -> None:
+        # Regression test for #2613: with no-done negotiated, a round
+        # that found common haves but did not satisfy all wants (so no
+        # "ACK <sha> ready" was sent) must not send the pack. The client
+        # will send a second POST with "done" to end the negotiation,
+        # and it is that round's response that carries the pack.
+        self._walker.done_required = False
+        # transmission ends with a flush-pkt rather than "done"
+        self._walker.lines[-1] = (None, None)
+        self._walker.stateless_rpc = True
+
+        self.assertNextEquals(TWO)
+        self.assertNoAck()
+
+        self.assertNextEquals(ONE)
+        self._impl.ack(ONE)
+        self.assertAck(ONE, b"common")
+
+        self.assertNextEquals(THREE)
+        self._impl.ack(THREE)
+        self.assertAck(THREE, b"common")
+
+        # Haves are common but wants are not satisfied yet (unrelated
+        # branch): next() must send a plain NAK with no "ready".
+        self._walker.wants_satisified = False
+        self.assertFalse(self._walker.pack_sent)
+        self.assertNextEquals(None)
+        self.assertNak()
+
+        # End of this stateless round. Because no-done is negotiated and
+        # "ready" was never sent, handle_done must return False so the
+        # pack is withheld until the client's follow-up "done" round.
+        self.assertNextEmpty()
+        self.assertNoAck()
+        self.assertFalse(self._walker.pack_sent)
+
 
 class FileSystemBackendTests(TestCase):
     """Tests for FileSystemBackend."""

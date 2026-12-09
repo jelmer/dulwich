@@ -1322,6 +1322,7 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
         """
         self.walker = walker
         self._common: list[ObjectID] = []
+        self._ready_sent: bool = False
 
     def ack(self, have_ref: ObjectID) -> None:
         """Acknowledge a have reference.
@@ -1344,6 +1345,7 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
             if command is None:
                 if self.walker.all_wants_satisfied(set(self._common)):
                     self.walker.send_ack(self._common[-1], b"ready")
+                    self._ready_sent = True
                 self.walker.send_nak()
                 if self.walker.stateless_rpc:
                     # The HTTP version of this request a flush-pkt always
@@ -1391,6 +1393,16 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
             # to pull from a source that has no common base_commit.
             # See: test_server.MultiAckDetailedGraphWalkerImplTestCase.\
             #          test_multi_ack_stateless_nodone
+            return False
+
+        if not done_required and not done_received and not self._ready_sent:
+            # no-done was negotiated but this round neither received a
+            # "done" nor sent an "ACK <sha> ready" (all wants were not
+            # satisfied by the haves offered so far). The git protocol
+            # only lets the server push the pack after that ACK, so
+            # returning True here would make git fetch read this round's
+            # pack and then send a second POST with "done" whose response
+            # the helper never reads in full -- see jelmer/dulwich#2613.
             return False
 
         # don't nak unless no common commits were found, even if not

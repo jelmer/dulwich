@@ -1,5 +1,10 @@
 1.2.23	UNRELEASED
 
+ * Fix smart-HTTP upload-pack sending the pack under ``no-done`` without
+   first sending ``ACK <sha> ready``. The client then ended the round
+   with a second POST whose pack response could make ``git fetch`` exit
+   128 on common-haves / unsatisfied-wants negotiations. (#2613)
+
  * HARDEN: Route internal tree traversals through the store's bound
    `iter_tree_contents`, so the `core.maxTreeDepth` cap is consulted on
    the default call. (Jelmer Vernooĳ)

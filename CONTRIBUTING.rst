@@ -227,8 +227,7 @@ I could just do so myself without a MITM, and give it review comments directly.
 If you find a bug, please file a clear bug report - that is so much useful than
 a rambling PR description that is clearly LLM-generated.
 
-Rather than coming up with our own policy, we follow the
-excellent [attrs Generative AI / LLM Policy](https://github.com/python-attrs/attrs/blob/main/.github/AI_POLICY.md). In short:
+In terms of opening PRs, how you create PRs is largely out of our control but they should be indistinguishable from entirely human-written contributions:
 
 * We take the responsibility for this project very seriously and we expect you to take your responsibility for your contributions seriously, too. This used to be a given, but it changed now that a pull request is just one prompt away.
 
@@ -238,7 +237,7 @@ excellent [attrs Generative AI / LLM Policy](https://github.com/python-attrs/att
 
 * Absolutely no unsupervised agentic tools like OpenClaw.
 
-Do not trigger bots like Copilot on this repository. GitHub won't let us block Copilot, but it's a great way to tell you didn't read this.
+Do not trigger bots like Copilot on this repository. GitHub won't let us block Copilot, but it's a great way to tell you didn't read this. If you want feedback from a LLM, get it before submitting the PR.
 
 By submitting a pull request, you certify that:
 

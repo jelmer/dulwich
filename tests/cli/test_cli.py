@@ -3208,6 +3208,20 @@ class RevParseCommandTest(DulwichCliTestCase):
         expected_sha = rev_parse(self.repo_path, b"HEAD")
         self.assertEqual(sha, expected_sha.decode("utf-8"))
 
+    def test_rev_parse_short_sha(self):
+        """Test rev-parse with an abbreviated object id."""
+        # Create a commit
+        test_file = os.path.join(self.repo_path, "test.txt")
+        with open(test_file, "wb") as f:
+            f.write(b"test content\n")
+        self._run_cli("add", "test.txt")
+        self._run_cli("commit", "-m", "Test commit")
+
+        full_sha = rev_parse(self.repo_path, b"HEAD").decode("utf-8")
+        result, stdout, _stderr = self._run_cli("rev-parse", full_sha[:8])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.strip(), full_sha)
+
     def test_rev_parse_verify(self):
         """Test rev-parse with --verify flag."""
         # Create a commit

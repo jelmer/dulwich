@@ -68,6 +68,26 @@ class ParseObjectTests(TestCase):
         r.object_store.add_object(b)
         self.assertEqual(b, parse_object(r, b.id))
 
+    def test_blob_by_short_sha(self) -> None:
+        r = MemoryRepo()
+        self.addCleanup(r.close)
+        b = Blob.from_string(b"Blah")
+        r.object_store.add_object(b)
+        self.assertEqual(b, parse_object(r, b.id[:8]))
+
+    def test_commit_by_short_sha(self) -> None:
+        r = MemoryRepo()
+        self.addCleanup(r.close)
+        c1, c2 = build_commit_graph(r.object_store, [[1], [2, 1]])
+        self.assertEqual(c2, parse_object(r, c2.id[:10]))
+        self.assertEqual(c1, parse_object(r, c1.id[:4]))
+
+    def test_short_sha_too_short(self) -> None:
+        r = MemoryRepo()
+        self.addCleanup(r.close)
+        [c1] = build_commit_graph(r.object_store, [[1]])
+        self.assertRaises(KeyError, parse_object, r, c1.id[:3])
+
     def test_parent_caret(self) -> None:
         r = MemoryRepo()
         self.addCleanup(r.close)

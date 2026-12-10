@@ -1322,6 +1322,7 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
         """
         self.walker = walker
         self._common: list[ObjectID] = []
+        self._ready = False
 
     def ack(self, have_ref: ObjectID) -> None:
         """Acknowledge a have reference.
@@ -1344,6 +1345,7 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
             if command is None:
                 if self.walker.all_wants_satisfied(set(self._common)):
                     self.walker.send_ack(self._common[-1], b"ready")
+                    self._ready = True
                 self.walker.send_nak()
                 if self.walker.stateless_rpc:
                     # The HTTP version of this request a flush-pkt always
@@ -1385,12 +1387,10 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
             # the done.
             return False
 
-        if not done_received and not self._common:
-            # Okay we are not actually done then since the walker picked
-            # up no haves.  This is usually triggered when client attempts
-            # to pull from a source that has no common base_commit.
-            # See: test_server.MultiAckDetailedGraphWalkerImplTestCase.\
-            #          test_multi_ack_stateless_nodone
+        if not done_received and not self._ready:
+            # Under multi_ack_detailed with no-done, the server may only send
+            # the pack without receiving `done` after sending `ACK <sha> ready`
+            # (all wants satisfied).
             return False
 
         # don't nak unless no common commits were found, even if not

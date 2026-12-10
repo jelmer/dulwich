@@ -1290,6 +1290,58 @@ class MultiAckDetailedGraphWalkerImplTestCase(AckGraphWalkerImplTestCase):
         # PACK will still not be sent.
         self.assertFalse(self._walker.pack_sent)
 
+    def test_multi_ack_stateless_nodone_common_not_ready(self) -> None:
+        self._walker.done_required = False
+        self._walker.lines[-1] = (None, None)
+        self._walker.stateless_rpc = True
+
+        self.assertNextEquals(TWO)
+        self.assertNoAck()
+
+        self.assertNextEquals(ONE)
+        self._impl.ack(ONE)
+        self.assertAck(ONE, b"common")
+
+        self.assertNextEquals(THREE)
+        self._impl.ack(THREE)
+        self.assertAck(THREE, b"common")
+
+        # Wants are NOT satisfied so no `ACK <sha> ready` is sent; under
+        # `no-done` the server must not send a pack without `done`.
+        self._walker.wants_satisified = False
+        self.assertFalse(self._walker.pack_sent)
+        self.assertNextEquals(None)
+        self.assertNak()
+
+        self.assertNextEmpty()
+        self.assertNoAck()
+        self.assertFalse(self._walker.pack_sent)
+
+    def test_multi_ack_stateless_nodone_common_ready(self) -> None:
+        self._walker.done_required = False
+        self._walker.lines[-1] = (None, None)
+        self._walker.stateless_rpc = True
+
+        self.assertNextEquals(TWO)
+        self.assertNoAck()
+
+        self.assertNextEquals(ONE)
+        self._impl.ack(ONE)
+        self.assertAck(ONE, b"common")
+
+        self.assertNextEquals(THREE)
+        self._impl.ack(THREE)
+        self.assertAck(THREE, b"common")
+
+        # All wants satisfied -> `ACK <sha> ready` sent, so pack is sent
+        # without requiring a client `done`.
+        self._walker.wants_satisified = True
+        self.assertNextEquals(None)
+        self.assertAcks([(THREE, b"ready"), (None, b"nak")])
+        self.assertNextEmpty()
+        self.assertAck(THREE)
+        self.assertTrue(self._walker.pack_sent)
+
 
 class FileSystemBackendTests(TestCase):
     """Tests for FileSystemBackend."""

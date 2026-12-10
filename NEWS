@@ -1,7 +1,8 @@
 1.2.23	UNRELEASED
 
- * HARDEN: Scope ``http.<url>.extraHeader`` entries to matching request URLs
-   and strip them across cross-host redirects in ``Urllib3HttpGitClient``.
+ * HARDEN: ``Urllib3HttpGitClient`` now follows redirects itself and only
+   forwards a URL-scoped ``http.<url>.extraHeader`` to destinations that the
+   same entry matches, so it no longer leaks to another origin or path.
    (AMIRUL IAN)
 
  * HARDEN: Route internal tree traversals through the store's bound

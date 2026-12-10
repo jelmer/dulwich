@@ -4372,13 +4372,27 @@ def _buffer_or_stream(data: Iterator[bytes], limit: int) -> bytes | Iterator[byt
     return stream()
 
 
+# Statuses that carry a redirect, as in urllib3.
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+# Redirect limit, same as C Git (CURLOPT_MAXREDIRS).
+_MAX_REDIRECTS = 20
+# Headers that are never forwarded after a redirect to another origin.
+_SENSITIVE_REDIRECT_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie"}
+)
+
+
 def _get_extra_headers(
     config: Config,
     url: str | None,
     *,
     warn: bool = False,
 ) -> tuple[dict[str, str], set[str]]:
-    """Collect matching ``http.extraHeader`` values and URL-scoped header names."""
+    """Collect the ``http.extraHeader`` values that apply to ``url``.
+
+    Returns the headers and the lower-cased names of those whose final value
+    comes from a URL-scoped ``http.<url>.extraHeader`` section.
+    """
     headers: dict[str, str] = {}
     url_scoped_names: set[str] = set()
     for section in _urlmatch_http_sections(config, url):
@@ -4524,16 +4538,13 @@ def default_urllib3_manager(
         user_agent = default_user_agent_string()
 
     headers = {"User-agent": user_agent}
-    url_scoped_extra_headers: set[str] = set()
 
     # Check for extra headers in config with URL matching
     if config is not None:
-        extra_headers_dict, url_scoped_extra_headers = _get_extra_headers(
-            config, base_url, warn=True
-        )
+        extra_headers_dict, _ = _get_extra_headers(config, base_url, warn=True)
         headers.update(extra_headers_dict)
 
-    kwargs: dict[str, Any] = {
+    kwargs: dict[str, str | float | None] = {
         "ca_certs": ca_certs,
     }
 
@@ -4553,14 +4564,6 @@ def default_urllib3_manager(
         kwargs["cert_reqs"] = "CERT_REQUIRED"
 
     import urllib3
-
-    if url_scoped_extra_headers:
-        kwargs["retries"] = urllib3.Retry(
-            remove_headers_on_redirect=(
-                urllib3.Retry.DEFAULT_REMOVE_HEADERS_ON_REDIRECT
-                | url_scoped_extra_headers
-            )
-        )
 
     # Check for proxy authentication method configuration
     proxy_auth_method: str | None = None
@@ -5487,10 +5490,18 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             self._auth_origin = self._origin(base_url)
 
         self.config = config
-        self._initial_extra_headers: set[str] = set()
+        # http.<url>.* is selected against the original remote URL only, as in
+        # C Git. Remember which of the selected headers come from a URL-scoped
+        # section; they are only forwarded to destinations that the same
+        # section still matches (see _request_headers).
+        self._scoped_extra_headers: dict[str, str] = {}
         if config is not None:
-            initial_extra, _ = _get_extra_headers(config, base_url)
-            self._initial_extra_headers = {k.lower() for k in initial_extra}
+            selected, scoped = _get_extra_headers(config, base_url)
+            self._scoped_extra_headers = {
+                name.lower(): value
+                for name, value in selected.items()
+                if name.lower() in scoped
+            }
 
         super().__init__(
             base_url=base_url,
@@ -5525,22 +5536,30 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             path = path.decode("utf-8")
         return urljoin(self._base_url, path).rstrip("/") + "/"
 
-    def _http_request(
+    def _request_headers(
         self,
         url: str,
-        headers: dict[str, str] | None = None,
-        data: bytes | Iterator[bytes] | None = None,
-        raise_for_status: bool = True,
-    ) -> tuple["HTTPResponse", Callable[[int], bytes]]:
-        import urllib3.exceptions
-
+        headers: dict[str, str] | None,
+        drop_sensitive: bool,
+    ) -> dict[str, str]:
+        """Build the headers for a single request or redirect hop."""
         req_headers = dict(self.pool_manager.headers)
-        if self.config is not None:
+        if self._scoped_extra_headers:
+            # The headers were selected for the original remote. A URL-scoped
+            # one is only forwarded while the same http.<url>.extraHeader
+            # entry still applies to the destination. The destination never
+            # selects headers of its own.
+            assert self.config is not None
+            at_destination, _ = _get_extra_headers(self.config, url)
+            at_destination_lower = {k.lower(): v for k, v in at_destination.items()}
             for key in list(req_headers):
-                if key.lower() in self._initial_extra_headers:
+                name = key.lower()
+                if (
+                    name in self._scoped_extra_headers
+                    and at_destination_lower.get(name)
+                    != self._scoped_extra_headers[name]
+                ):
                     del req_headers[key]
-            extra_headers, _ = _get_extra_headers(self.config, url)
-            req_headers.update(extra_headers)
         if headers is not None:
             req_headers.update(headers)
         req_headers["Pragma"] = "no-cache"
@@ -5553,38 +5572,105 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
                 req_headers["authorization"] = self._auth_header
             else:
                 req_headers.pop("authorization", None)
+        if drop_sensitive:
+            for key in list(req_headers):
+                if key.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                    del req_headers[key]
+        return req_headers
+
+    def _http_request(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        data: bytes | Iterator[bytes] | None = None,
+        raise_for_status: bool = True,
+    ) -> tuple["HTTPResponse", Callable[[int], bytes]]:
+        import urllib3.exceptions
+
+        method = "GET" if data is None else "POST"
+        original_url = url
+        drop_sensitive = False
+        redirects = 0
 
         try:
-            request_kwargs = {
-                "headers": req_headers,
-                "preload_content": False,
-            }
-            if self._timeout is not None:
-                request_kwargs["timeout"] = self._timeout
+            while True:
+                request_kwargs: dict[str, Any] = {
+                    "headers": self._request_headers(url, headers, drop_sensitive),
+                    "preload_content": False,
+                    # Redirects are followed below, so that the headers can be
+                    # decided for every hop whatever pool manager is in use.
+                    "redirect": False,
+                }
+                if self._timeout is not None:
+                    request_kwargs["timeout"] = self._timeout
+                if data is not None:
+                    request_kwargs["body"] = data
 
-            if data is None:
-                resp = self.pool_manager.request("GET", url, **request_kwargs)  # type: ignore[arg-type]
-            else:
-                request_kwargs["body"] = data
-                resp = self.pool_manager.request("POST", url, **request_kwargs)  # type: ignore[arg-type]
+                resp = self.pool_manager.request(method, url, **request_kwargs)
+                assert resp is not None
+
+                location = (
+                    resp.headers.get("location")
+                    if resp.status in _REDIRECT_STATUSES
+                    else None
+                )
+                if not location:
+                    break
+
+                next_url = urljoin(url, location)
+                error: str | None = None
+                if redirects >= _MAX_REDIRECTS:
+                    error = f"too many redirects for {url}"
+                elif urlparse(next_url).scheme not in ("http", "https"):
+                    error = f"refusing to follow redirect to {next_url}"
+                elif (
+                    resp.status != 303
+                    and data is not None
+                    and not isinstance(data, bytes)
+                ):
+                    error = f"cannot replay a streamed request body to {next_url}"
+                if error is not None:
+                    resp.close()
+                    raise GitProtocolError(error)
+
+                if resp.status == 303:
+                    # The request becomes a GET without a body.
+                    method = "GET"
+                    data = None
+                    if headers is not None:
+                        headers = {
+                            k: v
+                            for k, v in headers.items()
+                            if k.lower() not in ("content-length", "content-type")
+                        }
+                if self._origin(next_url) != self._origin(url):
+                    drop_sensitive = True
+                resp.drain_conn()
+                url = next_url
+                redirects += 1
         except urllib3.exceptions.HTTPError as e:
             raise GitProtocolError(str(e)) from e
-        assert resp is not None
 
         if raise_for_status:
             if resp.status == 404:
                 raise NotGitRepository
             if resp.status == 401:
-                raise HTTPUnauthorized(resp.headers.get("WWW-Authenticate"), url)
+                raise HTTPUnauthorized(
+                    resp.headers.get("WWW-Authenticate"), original_url
+                )
             if resp.status == 407:
-                raise HTTPProxyUnauthorized(resp.headers.get("Proxy-Authenticate"), url)
+                raise HTTPProxyUnauthorized(
+                    resp.headers.get("Proxy-Authenticate"), original_url
+                )
             if resp.status != 200:
-                raise GitProtocolError(f"unexpected http resp {resp.status} for {url}")
+                raise GitProtocolError(
+                    f"unexpected http resp {resp.status} for {original_url}"
+                )
 
-        resp.content_type = resp.headers.get("Content-Type")  # type: ignore[union-attr]
+        resp.content_type = resp.headers.get("Content-Type")
         resp_url = resp.geturl()
-        resp.redirect_location = resp_url if resp_url != url else ""  # type: ignore[union-attr]
-        return resp, _wrap_urllib3_exceptions(resp.read)  # type: ignore[return-value]
+        resp.redirect_location = resp_url if resp_url != original_url else ""
+        return resp, _wrap_urllib3_exceptions(resp.read)
 
 
 HttpGitClient = Urllib3HttpGitClient

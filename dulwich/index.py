@@ -69,10 +69,12 @@ __all__ = [
     "get_path_element_validator",
     "get_symlink_fn",
     "get_unstaged_changes",
+    "has_dos_drive_prefix",
     "index_entry_from_directory",
     "index_entry_from_path",
     "index_entry_from_stat",
     "index_entry_from_tree_entry",
+    "is_ntfs_dotgit",
     "iter_fresh_entries",
     "iter_fresh_objects",
     "locked_index",
@@ -2344,7 +2346,7 @@ def validate_path_element_default(element: bytes) -> bool:
     return _normalize_path_element_default(element) not in INVALID_DOTNAMES
 
 
-def _is_ntfs_dotgit(name: bytes) -> bool:
+def is_ntfs_dotgit(name: bytes) -> bool:
     """Match NTFS-dangerous spellings of ``.git`` at the start of ``name``.
 
     Matches ``.git`` or the 8.3 short name ``git~1`` followed only by
@@ -2392,7 +2394,7 @@ def _is_reserved_windows_device_name(normalized: bytes) -> bool:
     return stem in RESERVED_WINDOWS_DEVICE_NAMES
 
 
-def _has_dos_drive_prefix(name: bytes) -> bool:
+def has_dos_drive_prefix(name: bytes) -> bool:
     """Return True if name begins with a DOS drive-letter prefix like 'C:'.
 
     Any ASCII byte followed by a colon counts, matching the ASCII branch of
@@ -2418,7 +2420,7 @@ def validate_path_element_ntfs(element: bytes) -> bool:
         return False
     # Backslash also separates ``.git`` spellings, so check each segment.
     for segment in element.split(b"\\"):
-        if _is_ntfs_dotgit(segment):
+        if is_ntfs_dotgit(segment):
             return False
     normalized = _normalize_path_element_ntfs(element)
     if normalized in INVALID_DOTNAMES:
@@ -2517,7 +2519,7 @@ def validate_path(
     # A leading drive-letter prefix lets os.path.join discard the work-tree
     # root on Windows. Matches C git's verify_path, whose has_dos_drive_prefix
     # is a no-op stub on non-Windows.
-    if os.name == "nt" and _has_dos_drive_prefix(path):
+    if os.name == "nt" and has_dos_drive_prefix(path):
         return False
     parts = path.split(b"/")
     for p in parts:

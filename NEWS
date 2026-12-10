@@ -1,5 +1,11 @@
 1.2.22	2026-11-24
 
+ * ``tar_stream`` accepts ordinary colons in archive member names again.
+   This relaxes the hardening from 17c87d93, which rejected every path
+   containing ``:``. NTFS ``.git`` alternate-data-stream spellings and
+   DOS drive-letter prefixes such as ``C:foo`` are still rejected.
+   (Mark Colley, #2597)
+
  * Preserve indentation in ``stripspace`` and only treat a comment
    character at the very start of a line as a comment. ``dulwich commit``
    no longer unindents editor messages.

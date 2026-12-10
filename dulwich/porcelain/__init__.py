@@ -646,8 +646,8 @@ def _checked_worktree_path(repo: "Repo", tree_path: bytes) -> bytes:
     """
     from ..index import (
         InvalidPathError,
-        _has_dos_drive_prefix,
         get_path_element_validator,
+        has_dos_drive_prefix,
         validate_path,
         verify_leading_dirs,
     )
@@ -656,7 +656,7 @@ def _checked_worktree_path(repo: "Repo", tree_path: bytes) -> bytes:
     # Windows) drive-letter prefix would make os.path.join discard the
     # repository root.
     absolute = tree_path.startswith((b"/", b"\\")) or (
-        os.name == "nt" and _has_dos_drive_prefix(tree_path)
+        os.name == "nt" and has_dos_drive_prefix(tree_path)
     )
     if absolute:
         raise Error(f"refusing to write path outside repository: {tree_path!r}")

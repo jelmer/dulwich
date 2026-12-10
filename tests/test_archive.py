@@ -184,6 +184,13 @@ class ArchiveTests(TestCase):
         self.addCleanup(tf.close)
         self.assertEqual(["drivers/usb:btusb", "visible.txt:hidden"], tf.getnames())
 
+    def test_dos_drive_prefix_rejected(self) -> None:
+        """A leading DOS drive-letter prefix is rejected on every host."""
+        for path in (b"C:foo", b"c:foo", b"C:", b"1:x"):
+            self.assertTrue(_is_unsafe_archive_path(path), repr(path))
+        for path in (b"sub/C:foo", b"foo:C", b"ab:cd"):
+            self.assertFalse(_is_unsafe_archive_path(path), repr(path))
+
     def test_is_unsafe_archive_path_nul(self) -> None:
         """NUL bytes in a path are rejected even though they can't be stored in a Tree."""
         self.assertTrue(_is_unsafe_archive_path(b"foo\x00bar"))

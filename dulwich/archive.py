@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from .object_store import BaseObjectStore
     from .objects import TreeEntry
 
-from .index import _is_ntfs_dotgit, cleanup_mode
+from .index import cleanup_mode, has_dos_drive_prefix, is_ntfs_dotgit
 from .objects import Blob, Tree
 
 
@@ -49,7 +49,7 @@ class UnsafeArchivePathError(ValueError):
     entries whose names would escape the archive root or alias a special
     directory on extraction. Examples include absolute paths, ``..`` or
     ``.git`` components (including NTFS alternate-data-stream spellings),
-    and embedded backslashes.
+    embedded backslashes, and DOS drive-letter prefixes such as ``C:foo``.
     """
 
     def __init__(self, path: bytes) -> None:
@@ -75,15 +75,19 @@ def _is_unsafe_archive_path(path: bytes) -> bool:
     ``.git`` components (case-insensitive, including NTFS ``.git``/``git~1``
     alternate-data-stream spellings), embedded NUL bytes, and backslashes are
     all rejected, regardless of host platform, because the resulting archive
-    may be extracted anywhere. Ordinary colons in filenames are permitted.
+    may be extracted anywhere. A leading DOS drive-letter prefix (``C:foo``)
+    is rejected as well, since it makes ``os.path.join`` discard the
+    extraction root on Windows. Other colons in filenames are permitted.
     """
     if not path:
+        return True
+    if has_dos_drive_prefix(path):
         return True
     for ch in _UNSAFE_PATH_CHARS:
         if ch in path:
             return True
     for component in path.split(b"/"):
-        if _is_ntfs_dotgit(component):
+        if is_ntfs_dotgit(component):
             return True
         # Match git's protectNTFS-style normalization: trailing dots and
         # spaces are stripped before comparison so ``.git.`` / ``.GIT `` are

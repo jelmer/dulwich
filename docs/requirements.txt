@@ -1,2 +1,0 @@
-urllib3>=2.2.2
-typing_extensions>=4.6.0; python_version < "3.12"

@@ -33,7 +33,6 @@ extensions = [
 ]
 
 autoclass_content = "both"
-autodoc_mock_imports = ["aiohttp", "fastimport"]
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ["templates"]
@@ -218,9 +217,8 @@ def _run_apidoc(_app) -> None:
 
     docs_dir = os.path.dirname(os.path.abspath(__file__))
     api_dir = os.path.join(docs_dir, "api")
-    if not os.path.exists(os.path.join(api_dir, "modules.txt")):
-        pkg_dir = os.path.abspath(os.path.join(docs_dir, "..", "dulwich"))
-        apidoc.main(["-feM", "-s", "txt", "-o", api_dir, pkg_dir])
+    pkg_dir = os.path.abspath(os.path.join(docs_dir, "..", "dulwich"))
+    apidoc.main(["-feM", "-s", "txt", "-o", api_dir, pkg_dir])
 
 
 def setup(app) -> None:

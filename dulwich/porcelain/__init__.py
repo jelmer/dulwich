@@ -9754,6 +9754,9 @@ def reflog_delete(
         ref: Reference name
         index: Reflog entry index (0 = newest, in Git reflog order)
         rewrite: If True, rewrite old_sha of subsequent entries to maintain consistency
+
+    Raises:
+        RefFormatError: If the reference name is unsafe as a reflog path.
     """
     import os
 

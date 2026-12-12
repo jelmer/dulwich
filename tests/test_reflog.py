@@ -26,6 +26,7 @@ import shutil
 import tempfile
 from io import BytesIO
 
+from dulwich.errors import RefFormatError
 from dulwich.objects import ZERO_SHA, Blob, Commit, Tree
 from dulwich.reflog import (
     drop_reflog_entry,
@@ -233,6 +234,12 @@ class RepoReflogTests(TestCase):
         # Reading a reflog that doesn't exist should return empty
         entries = list(self.repo.read_reflog(b"refs/heads/nonexistent"))
         self.assertEqual([], entries)
+
+    def test_read_reflog_rejects_unsafe_names(self) -> None:
+        for ref in (b"../config", b"refs/heads/../main", b"/HEAD"):
+            with self.subTest(ref=ref):
+                with self.assertRaises(RefFormatError):
+                    list(self.repo.read_reflog(ref))
 
     def test_read_reflog_head(self) -> None:
         # Create a commit to generate a reflog entry

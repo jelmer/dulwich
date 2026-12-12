@@ -69,6 +69,7 @@ import time
 import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from io import BytesIO
+from pathlib import Path
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
@@ -160,6 +161,7 @@ from .refs import (
     extract_branch_name,
     is_per_worktree_ref,
     local_branch_name,
+    refname_is_safe,
 )
 
 logger = logging.getLogger(__name__)
@@ -1911,6 +1913,9 @@ class Repo(BaseRepo):
         if ref.startswith((b"main-worktree/", b"worktrees/")):
             raise NotImplementedError(f"refs {ref.decode()} are not supported")
 
+        if not refname_is_safe(ref) :
+            raise RefFormatError(ref)
+
         base = self.controldir() if is_per_worktree_ref(ref) else self.commondir()
         return os.path.join(base, "logs", os.fsdecode(ref))
 
@@ -1922,6 +1927,9 @@ class Repo(BaseRepo):
 
         Yields:
           reflog.Entry objects in chronological order (oldest first)
+
+        Raises:
+          RefFormatError: If the reference name is unsafe as a reflog path.
         """
         from .reflog import read_reflog
 
@@ -2287,8 +2295,6 @@ class Repo(BaseRepo):
 
         Returns a dict of condition prefix to matcher function.
         """
-        from pathlib import Path
-
         from .config import ConditionMatcher, match_glob_pattern
 
         # Add gitdir matchers

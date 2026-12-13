@@ -383,6 +383,13 @@ def main(argv: list[str] | None = None) -> None:
 
     log_utils.default_logging_config()
     app = create_repo_app(Repo(args.gitdir))
+    logger.warning(
+        "This standalone aiohttp server is intended for debugging only. "
+        "For production use, deploy the aiohttp application returned by "
+        "create_repo_app() behind a reverse proxy such as nginx. "
+        "Keep aiohttp's automatic request decompression enabled to handle "
+        "gzip-encoded request bodies from Git clients."
+    )
     logger.info(
         "Listening for HTTP connections on %s:%d",
         args.listen_address,

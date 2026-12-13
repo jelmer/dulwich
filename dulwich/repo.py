@@ -1913,7 +1913,7 @@ class Repo(BaseRepo):
         if ref.startswith((b"main-worktree/", b"worktrees/")):
             raise NotImplementedError(f"refs {ref.decode()} are not supported")
 
-        if not refname_is_safe(ref) :
+        if not refname_is_safe(ref):
             raise RefFormatError(ref)
 
         base = self.controldir() if is_per_worktree_ref(ref) else self.commondir()

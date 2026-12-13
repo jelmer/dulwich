@@ -1,7 +1,7 @@
 1.2.23	UNRELEASED
 
- * HARDEN: ``Urllib3HttpGitClient`` now follows redirects itself and only
-   forwards a URL-scoped ``http.<url>.extraHeader`` to destinations that the
+ * HARDEN: ``Urllib3HttpGitClient`` now only forwards a URL-scoped
+   ``http.<url>.extraHeader`` across redirects to destinations that the
    same entry matches, so it no longer leaks to another origin or path.
    (AMIRUL IAN)
 

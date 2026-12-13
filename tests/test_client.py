@@ -2872,7 +2872,7 @@ class HttpRedirectHeaderTests(TestCase):
     def _start_server(
         self, routes: dict[str, tuple[int, str]] | None = None
     ) -> tuple[str, list[tuple[str, str, dict[str, str]]]]:
-        routes = routes or {}
+        route_map = routes or {}
         requests: list[tuple[str, str, dict[str, str]]] = []
         refs = self.REFS
 
@@ -2881,36 +2881,29 @@ class HttpRedirectHeaderTests(TestCase):
                 length = int(self.headers.get("Content-Length") or 0)
                 if length:
                     self.rfile.read(length)
-                requests.append(
-                    (
-                        self.command,
-                        self.path,
-                        {k.lower(): v for k, v in self.headers.items()},
-                    )
-                )
-                route = routes.get(self.path.split("?")[0])
+                hdrs = {k.lower(): v for k, v in self.headers.items()}
+                requests.append((self.command, self.path, hdrs))
+                route = route_map.get(self.path.split("?")[0])
                 if route is not None:
-                    status, location = route
-                    self.send_response(status)
-                    self.send_header("Location", location)
+                    self.send_response(route[0])
+                    self.send_header("Location", route[1])
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                payload = b"0000" if self.command == "POST" else refs
-                ctype = (
-                    "application/x-git-upload-pack-result"
-                    if self.command == "POST"
-                    else "application/x-git-upload-pack-advertisement"
-                )
+                is_post = self.command == "POST"
+                payload = b"0000" if is_post else refs
+                suffix = "result" if is_post else "advertisement"
                 self.send_response(200)
-                self.send_header("Content-Type", ctype)
+                self.send_header(
+                    "Content-Type", f"application/x-git-upload-pack-{suffix}"
+                )
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
 
             do_GET = do_POST = _handle
 
-            def log_message(self, format, *args) -> None:
+            def log_message(self, fmt: str, *args: object) -> None:
                 pass
 
         httpd = HTTPServer(("127.0.0.1", 0), Handler)
@@ -2964,6 +2957,10 @@ class HttpRedirectHeaderTests(TestCase):
         origin_url, origin_reqs = self._start_server(
             {
                 "/org-a/repo.git/info/refs": (302, f"/org-b/repo.git/{self.TAIL}"),
+                "/org-a/pct.git/info/refs": (
+                    302,
+                    f"/org-a/%2e%2e/org-b/repo.git/{self.TAIL}",
+                ),
                 "/org-a/stay.git/info/refs": (302, f"/org-a/moved.git/{self.TAIL}"),
             }
         )
@@ -2974,16 +2971,19 @@ class HttpRedirectHeaderTests(TestCase):
             b"X-Private-Token: broad",
         )
 
-        # Redirect outside /org-a/ drops scoped headers without falling back to
-        # the broader section's value.
-        c = HttpGitClient(f"{origin_url}/org-a/repo.git/", config=config)
-        c._discover_references(b"git-upload-pack", f"{origin_url}/org-a/repo.git/")
-        self.assertEqual("secret-token", origin_reqs[0][2]["x-private-token"])
-        self.assertNotIn("x-private-token", origin_reqs[1][2])
-        self.assertNotIn("authorization", origin_reqs[1][2])
-        self.assertEqual("global-val", origin_reqs[1][2]["x-global"])
+        # Redirect outside /org-a/ (including percent-encoded '..') drops scoped
+        # headers without falling back to the broader section's value.
+        for path in ("/org-a/repo.git/", "/org-a/pct.git/"):
+            origin_reqs.clear()
+            c = HttpGitClient(f"{origin_url}{path}", config=config)
+            c._discover_references(b"git-upload-pack", f"{origin_url}{path}")
+            self.assertEqual("secret-token", origin_reqs[0][2]["x-private-token"])
+            self.assertNotIn("x-private-token", origin_reqs[1][2])
+            self.assertNotIn("authorization", origin_reqs[1][2])
+            self.assertEqual("global-val", origin_reqs[1][2]["x-global"])
 
-        # Redirect inside /org-a/ retains scoped headers.
+        # Redirect inside /org-a/ retains scoped headers, including when the
+        # config URL or target URL names an explicit default port.
         origin_reqs.clear()
         c_stay = HttpGitClient(f"{origin_url}/org-a/stay.git/", config=config)
         _, _, new_base, _, _ = c_stay._discover_references(
@@ -2992,6 +2992,19 @@ class HttpRedirectHeaderTests(TestCase):
         self.assertEqual(f"{origin_url}/org-a/moved.git/", new_base)
         self.assertEqual("secret-token", origin_reqs[1][2]["x-private-token"])
         self.assertEqual("Bearer org-a-token", origin_reqs[1][2]["authorization"])
+
+        port_cfg = ConfigDict()
+        port_cfg.set(
+            (b"http", b"https://example.com/org-a/"),
+            b"extraHeader",
+            b"X-Private-Token: secret-token",
+        )
+        port_client = HttpGitClient(
+            "https://example.com:443/org-a/repo.git/", config=port_cfg
+        )
+        self.assertEqual(
+            "secret-token", port_client.pool_manager.headers.get("X-Private-Token")
+        )
 
     def test_caller_supplied_pool_manager_enforces_scope(self) -> None:
         import urllib3

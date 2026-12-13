@@ -1290,6 +1290,56 @@ class MultiAckDetailedGraphWalkerImplTestCase(AckGraphWalkerImplTestCase):
         # PACK will still not be sent.
         self.assertFalse(self._walker.pack_sent)
 
+    def test_multi_ack_stateless_nodone_common_not_ready(self) -> None:
+        self._walker.done_required = False
+        self._walker.lines[-1] = (None, None)
+        self._walker.stateless_rpc = True
+        self._walker.wants_satisified = False
+
+        self.assertNextEquals(TWO)
+        self.assertNoAck()
+
+        self.assertNextEquals(ONE)
+        self._impl.ack(ONE)
+        self.assertAck(ONE, b"common")
+
+        self.assertNextEquals(THREE)
+        self._impl.ack(THREE)
+        self.assertAck(THREE, b"common")
+
+        self.assertFalse(self._walker.pack_sent)
+        self.assertNextEquals(None)
+        self.assertNak()
+
+        self.assertNextEmpty()
+        self.assertNoAck()
+        self.assertFalse(self._walker.pack_sent)
+
+    def test_multi_ack_stateless_nodone_ready(self) -> None:
+        self._walker.done_required = False
+        self._walker.lines[-1] = (None, None)
+        self._walker.stateless_rpc = True
+        self._walker.wants_satisified = True
+
+        self.assertNextEquals(TWO)
+        self.assertNoAck()
+
+        self.assertNextEquals(ONE)
+        self._impl.ack(ONE)
+        self.assertAck(ONE, b"common")
+
+        self.assertNextEquals(THREE)
+        self._impl.ack(THREE)
+        self.assertAck(THREE, b"common")
+
+        self.assertFalse(self._walker.pack_sent)
+        self.assertNextEquals(None)
+        self.assertAcks([(THREE, b"ready"), (None, b"nak")])
+
+        self.assertNextEmpty()
+        self.assertAck(THREE)
+        self.assertTrue(self._walker.pack_sent)
+
 
 class FileSystemBackendTests(TestCase):
     """Tests for FileSystemBackend."""

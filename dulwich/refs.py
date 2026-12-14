@@ -167,7 +167,7 @@ def _collapse_slashes(refname: bytes) -> bytes:
 _PSEUDOREF_CHARS = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_")
 
 
-def refname_is_safe(refname: Ref) -> bool:
+def refname_is_safe(refname: bytes) -> bool:
     """Check if a refname is safe to use as a path within the ref store.
 
     This is the equivalent of git's ``refname_is_safe()``: a weaker check than

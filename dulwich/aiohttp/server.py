@@ -263,6 +263,13 @@ async def service_request(
     Returns: Response with service result
     """
     service = request.match_info["service"]
+    # Require the exact Git smart HTTP request Content-Type, matching
+    # ``git http-backend`` and ``dulwich.web.handle_service_request``. The
+    # value is not a CORS-safe MIME type, so browsers must preflight
+    # cross-origin POSTs.
+    expected_content_type = f"application/x-{service}-request"
+    if request.headers.get("Content-Type") != expected_content_type:
+        raise web.HTTPForbidden(text="Invalid Content-Type")
     if handlers is None:
         handlers = dict(DEFAULT_HANDLERS)
     logger.info("Handling service request for %s", service)

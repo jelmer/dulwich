@@ -82,6 +82,19 @@ class AiohttpAppTestCase(AioHTTPTestCase):  # type: ignore
         self.assertEqual(resp.status, 200)
         self.assertIn("git-upload-pack", resp.content_type)
 
+    async def test_post_receive_pack_rejects_invalid_content_type(self):
+        """Reject missing or incorrect smart HTTP request content types."""
+        for headers in ({}, {"Content-Type": "text/plain"}):
+            with self.subTest(headers=headers):
+                resp = await self.client.post(
+                    "/git-receive-pack",
+                    data=b"0000",
+                    headers=headers,
+                    skip_auto_headers={"Content-Type"},
+                )
+                self.assertEqual(resp.status, 403)
+                self.assertEqual(await resp.text(), "Invalid Content-Type")
+
 
 @skipIf(aiohttp_missing, "aiohttp not available")
 class AiohttpDumbAppTestCase(AioHTTPTestCase):  # type: ignore

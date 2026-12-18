@@ -2536,6 +2536,41 @@ class FetchPackCommandTest(DulwichCliTestCase):
         mock_client.fetch.assert_called_once()
 
 
+class UploadPackCommandTest(DulwichCliTestCase):
+    """Tests for upload-pack command."""
+
+    def _advertised_refs(self) -> list[bytes]:
+        test_file = os.path.join(self.repo_path, "test.txt")
+        with open(test_file, "w") as f:
+            f.write("test")
+        self._run_cli("add", "test.txt")
+        self._run_cli("commit", "--message=Initial")
+        head = self.repo.refs[b"refs/heads/master"]
+        self.repo.refs[b"refs/namespaces/foo/refs/heads/feature"] = head
+
+        class Stdin:
+            buffer = io.BytesIO(b"0000")
+
+        stdout = io.BytesIO()
+        with patch("sys.stdin", Stdin()):
+            self._run_cli("upload-pack", self.repo_path, stdout_stream=stdout)
+        return [
+            line[4:].split(b"\x00")[0].split(b" ", 1)[1]
+            for line in stdout.getvalue().splitlines()
+            if line != b"0000"
+        ]
+
+    def test_upload_pack_no_namespace(self):
+        advertised = self._advertised_refs()
+        self.assertIn(b"refs/heads/master", advertised)
+        self.assertIn(b"refs/namespaces/foo/refs/heads/feature", advertised)
+
+    def test_upload_pack_git_namespace(self):
+        with patch.dict(os.environ, {"GIT_NAMESPACE": "foo"}):
+            advertised = self._advertised_refs()
+        self.assertEqual([b"refs/heads/feature"], advertised)
+
+
 class LsRemoteCommandTest(DulwichCliTestCase):
     """Tests for ls-remote command."""
 

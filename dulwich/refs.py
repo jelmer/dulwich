@@ -900,7 +900,7 @@ class DictRefsContainer(RefsContainer):
 
 #: Identity of a particular packed-refs file, used to detect that the file a
 #: cache was populated from has since been replaced.
-_PackedRefsKey = tuple[int, int, int, int, int]
+_PackedRefsKey = tuple[int, ...]
 
 
 def _packed_refs_key(st: os.stat_result) -> _PackedRefsKey:
@@ -915,7 +915,12 @@ def _packed_refs_key(st: os.stat_result) -> _PackedRefsKey:
       st: Stat result for a packed-refs file.
     Returns: An opaque, comparable key.
     """
-    return (st.st_ino, st.st_dev, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if sys.platform == "win32":
+        # os.stat() reports the creation time as st_ctime and os.fstat() the
+        # change time, so keys for the same file would never compare equal.
+        return (st.st_ino, st.st_dev, st.st_size, st.st_mtime_ns)
+    else:
+        return (st.st_ino, st.st_dev, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 class DiskRefsContainer(RefsContainer):

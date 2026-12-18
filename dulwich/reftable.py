@@ -60,6 +60,7 @@ __all__ = [
     "encode_varint",
 ]
 
+import contextlib
 import os
 import random
 import shutil
@@ -67,12 +68,13 @@ import struct
 import sys
 import time
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from io import BytesIO
 from types import TracebackType
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
+from dulwich.file import GitFile, _GitFile
 from dulwich.object_format import SHA1
 from dulwich.objects import ObjectID
 from dulwich.refs import (
@@ -548,7 +550,7 @@ class ReftableWriter:
 
     def __init__(
         self,
-        f: BinaryIO,
+        f: IO[bytes],
         auto_create_head: bool = True,
         is_batch_operation: bool = False,
     ):
@@ -871,6 +873,8 @@ class ReftableRefsContainer(RefsContainer):
             bytes, int
         ] = {}  # Track chronological update index for each ref
         self._batch_mode = False  # Track whether we're in batch mode
+        self._tables_list_lock: _GitFile | None = None
+        self._tables_list_written = False
 
         # Create refs/heads marker file for Git compatibility
         self._ensure_refs_heads_marker()
@@ -1166,18 +1170,19 @@ class ReftableRefsContainer(RefsContainer):
         if not updates:
             return
 
-        table_path = self._generate_table_path()
+        with self._lock_tables_list():
+            table_path = self._generate_table_path()
 
-        with open(table_path, "wb") as f:
-            writer = ReftableWriter(f)
-            for refname, sha in updates.items():
-                if sha is not None:
-                    writer.add_ref(refname, sha)
-                else:
-                    writer.delete_ref(refname)
-            writer.write()
+            with GitFile(table_path, "wb") as f:
+                writer = ReftableWriter(f)
+                for refname, sha in updates.items():
+                    if sha is not None:
+                        writer.add_ref(refname, sha)
+                    else:
+                        writer.delete_ref(refname)
+                writer.write()
 
-        self._update_tables_list()
+            self._update_tables_list()
 
     def set_if_equals(
         self,
@@ -1190,19 +1195,17 @@ class ReftableRefsContainer(RefsContainer):
         message: bytes | None = None,
     ) -> bool:
         """Atomically set a ref if it currently equals old_ref."""
-        # For now, implement a simple non-atomic version
-        # TODO: Implement proper atomic compare-and-swap
-        try:
-            current = self.read_loose_ref(name)
-        except KeyError:
-            current = None
+        with self._compare_and_swap_lock():
+            try:
+                current = self.read_loose_ref(name)
+            except KeyError:
+                current = None
 
-        old_ref_bytes = bytes(old_ref) if old_ref else None
-        if current != old_ref_bytes:
-            return False
+            old_ref_bytes = bytes(old_ref) if old_ref else None
+            if current != old_ref_bytes:
+                return False
 
-        # Update ref
-        self._write_ref_update(bytes(name), REF_VALUE_REF, bytes(new_ref))
+            self._write_ref_update(bytes(name), REF_VALUE_REF, bytes(new_ref))
 
         return True
 
@@ -1216,12 +1219,13 @@ class ReftableRefsContainer(RefsContainer):
         message: bytes | None = None,
     ) -> bool:
         """Add a ref only if it doesn't exist."""
-        try:
-            self.read_loose_ref(name)
-            return False  # Ref exists
-        except KeyError:
-            pass  # Ref doesn't exist, continue
-        self._write_ref_update(bytes(name), REF_VALUE_REF, bytes(ref))
+        with self._compare_and_swap_lock():
+            try:
+                self.read_loose_ref(name)
+                return False  # Ref exists
+            except KeyError:
+                pass  # Ref doesn't exist, continue
+            self._write_ref_update(bytes(name), REF_VALUE_REF, bytes(ref))
         return True
 
     def remove_if_equals(
@@ -1234,17 +1238,17 @@ class ReftableRefsContainer(RefsContainer):
         message: bytes | None = None,
     ) -> bool:
         """Remove a ref if it equals old_ref."""
-        # For deletion, we need to use the internal method since set_if_equals requires new_ref
-        try:
-            current = self.read_loose_ref(name)
-        except KeyError:
-            current = None
+        with self._compare_and_swap_lock():
+            try:
+                current = self.read_loose_ref(name)
+            except KeyError:
+                current = None
 
-        old_ref_bytes = bytes(old_ref) if old_ref else None
-        if current != old_ref_bytes:
-            return False
+            old_ref_bytes = bytes(old_ref) if old_ref else None
+            if current != old_ref_bytes:
+                return False
 
-        self._write_ref_update(bytes(name), REF_VALUE_DELETE, b"")
+            self._write_ref_update(bytes(name), REF_VALUE_DELETE, b"")
         return True
 
     def set_symbolic_ref(
@@ -1274,76 +1278,75 @@ class ReftableRefsContainer(RefsContainer):
         self, name: bytes, value_type: int, value: bytes
     ) -> None:
         """Write a single ref update to its own reftable file like Git does."""
-        table_path = self._generate_table_path()
-        next_update_index = self._get_next_update_index()
+        with self._lock_tables_list():
+            table_path = self._generate_table_path()
+            next_update_index = self._get_next_update_index()
 
-        with open(table_path, "wb") as f:
-            writer = ReftableWriter(f, auto_create_head=False)
-            writer.min_update_index = next_update_index
-            # Git uses max_update_index = min + 1 for single ref updates
-            writer.max_update_index = next_update_index + 1
+            with GitFile(table_path, "wb") as f:
+                writer = ReftableWriter(f, auto_create_head=False)
+                writer.min_update_index = next_update_index
+                # Git uses max_update_index = min + 1 for single ref updates
+                writer.max_update_index = next_update_index + 1
 
-            # Don't auto-create HEAD - let it be set explicitly
+                # Don't auto-create HEAD - let it be set explicitly
 
-            # Add the requested ref
-            if value_type == REF_VALUE_REF:
-                writer.add_ref(name, value)
-            elif value_type == REF_VALUE_SYMREF:
-                writer.add_symbolic_ref(name, value)
-            elif value_type == REF_VALUE_DELETE:
-                writer.delete_ref(name)
+                # Add the requested ref
+                if value_type == REF_VALUE_REF:
+                    writer.add_ref(name, value)
+                elif value_type == REF_VALUE_SYMREF:
+                    writer.add_symbolic_ref(name, value)
+                elif value_type == REF_VALUE_DELETE:
+                    writer.delete_ref(name)
 
-            writer.write()
+                writer.write()
 
-        self._update_tables_list()
+            self._update_tables_list()
 
     def _flush_pending_updates(self) -> None:
         """Flush pending ref updates like Git does - consolidate all refs."""
         if not self._pending_updates:
             return
 
-        # First, load the current update indices for all refs
-        if not self._ref_update_indices:
-            self._load_ref_update_indices()
+        with self._lock_tables_list():
+            # First, load the current update indices for all refs
+            if not self._ref_update_indices:
+                self._load_ref_update_indices()
 
-        # Read all existing refs to create complete consolidated view
-        all_refs = self._read_all_tables()
+            # Read all existing refs to create complete consolidated view
+            all_refs = self._read_all_tables()
 
-        # Process pending updates
-        head_update, other_updates = self._process_pending_updates()
+            # Process pending updates
+            head_update, other_updates = self._process_pending_updates()
 
-        # Get next update index - all refs in batch get the SAME index
-        batch_update_index = self._get_next_update_index()
+            # Get next update index - all refs in batch get the SAME index
+            batch_update_index = self._get_next_update_index()
 
-        # Convert Ref keys to bytes for internal methods
-        all_refs_bytes = {bytes(k): v for k, v in all_refs.items()}
+            # Convert Ref keys to bytes for internal methods
+            all_refs_bytes = {bytes(k): v for k, v in all_refs.items()}
 
-        # Apply updates to get final state
-        self._apply_batch_updates(
-            all_refs_bytes, other_updates, head_update, batch_update_index
-        )
+            # Apply updates to get final state
+            self._apply_batch_updates(
+                all_refs_bytes, other_updates, head_update, batch_update_index
+            )
 
-        # Write consolidated batch file
-        created_files = (
-            self._write_batch_file(all_refs_bytes, batch_update_index)
-            if all_refs_bytes
-            else []
-        )
+            # Write consolidated batch file
+            created_files = (
+                self._write_batch_file(all_refs_bytes, batch_update_index)
+                if all_refs_bytes
+                else []
+            )
 
-        # Update tables list with new files (don't compact, keep separate)
-        if created_files:
-            # Remove old files and update tables.list
-            tables_list_path = os.path.join(self.reftable_dir, "tables.list")
+            # Update tables list with new files (don't compact, keep separate)
+            if created_files:
+                # Remove old .ref files
+                for name in os.listdir(self.reftable_dir):
+                    if name.endswith(".ref") and name not in created_files:
+                        os.remove(os.path.join(self.reftable_dir, name))
 
-            # Remove old .ref files
-            for name in os.listdir(self.reftable_dir):
-                if name.endswith(".ref") and name not in created_files:
-                    os.remove(os.path.join(self.reftable_dir, name))
-
-            # Write new tables.list with separate files
-            with open(tables_list_path, "wb") as f:
-                for filename in sorted(created_files):  # Sort for deterministic order
-                    f.write((filename + "\n").encode())
+                # Write new tables.list with separate files
+                self._write_tables_list(
+                    sorted(created_files)  # Sort for deterministic order
+                )
 
         self._pending_updates.clear()
 
@@ -1441,7 +1444,7 @@ class ReftableRefsContainer(RefsContainer):
         """Write all refs to a single batch file and return created filenames."""
         # All refs in batch have same update index
         table_path = self._generate_table_path(batch_update_index, batch_update_index)
-        with open(table_path, "wb") as f:
+        with GitFile(table_path, "wb") as f:
             writer = ReftableWriter(f, auto_create_head=False, is_batch_operation=True)
             writer.min_update_index = batch_update_index
             writer.max_update_index = batch_update_index
@@ -1475,31 +1478,75 @@ class ReftableRefsContainer(RefsContainer):
 
     def _compact_tables_list(self, new_table_name: str) -> None:
         """Compact tables list to single file like Git does."""
-        tables_list_path = os.path.join(self.reftable_dir, "tables.list")
+        with self._lock_tables_list():
+            # Remove old .ref files (Git's compaction behavior)
+            for name in os.listdir(self.reftable_dir):
+                if name.endswith(".ref") and name != new_table_name:
+                    os.remove(os.path.join(self.reftable_dir, name))
 
-        # Remove old .ref files (Git's compaction behavior)
-        for name in os.listdir(self.reftable_dir):
-            if name.endswith(".ref") and name != new_table_name:
-                os.remove(os.path.join(self.reftable_dir, name))
-
-        # Write new tables.list with just the consolidated file
-        with open(tables_list_path, "wb") as f:
-            f.write((new_table_name + "\n").encode())
+            # Write new tables.list with just the consolidated file
+            self._write_tables_list([new_table_name])
 
     def _update_tables_list(self) -> None:
         """Update the tables.list file with current table files."""
+        with self._lock_tables_list():
+            # Get all .ref files in the directory
+            ref_files = []
+            for name in os.listdir(self.reftable_dir):
+                if name.endswith(".ref"):
+                    ref_files.append(name)
+
+            # Sort by name (which includes timestamp)
+            ref_files.sort()
+
+            # Write to tables.list
+            self._write_tables_list(ref_files)
+
+    @contextlib.contextmanager
+    def _compare_and_swap_lock(self) -> Iterator[None]:
+        """Hold the writer lock around a compare-and-swap, except in batch mode."""
+        if self._batch_mode:
+            yield
+            return
+        with self._lock_tables_list():
+            yield
+
+    @contextlib.contextmanager
+    def _lock_tables_list(self) -> Iterator[None]:
+        """Hold ``tables.list.lock`` across a read-modify-write.
+
+        The lock file doubles as the staging file for the new ``tables.list``:
+        on success it is renamed into place, on failure it is removed. Nested
+        calls reuse the already-open lock.
+        """
+        if self._tables_list_lock is not None:
+            yield
+            return
+
         tables_list_path = os.path.join(self.reftable_dir, "tables.list")
+        lock = GitFile(tables_list_path, "wb")
+        assert isinstance(lock, _GitFile)
+        self._tables_list_lock = lock
+        self._tables_list_written = False
+        try:
+            yield
+            if self._tables_list_written:
+                lock.close()
+            else:
+                lock.abort()
+        except BaseException:
+            lock.abort()
+            raise
+        finally:
+            self._tables_list_lock = None
 
-        # Get all .ref files in the directory
-        ref_files = []
-        for name in os.listdir(self.reftable_dir):
-            if name.endswith(".ref"):
-                ref_files.append(name)
-
-        # Sort by name (which includes timestamp)
-        ref_files.sort()
-
-        # Write to tables.list
-        with open(tables_list_path, "wb") as f:
-            for name in ref_files:
-                f.write((name + "\n").encode())
+    def _write_tables_list(self, names: list[str]) -> None:
+        """Write table names into the held tables.list lock."""
+        lock = self._tables_list_lock
+        if lock is None:
+            raise AssertionError(
+                "_write_tables_list called without holding the tables.list lock"
+            )
+        for name in names:
+            lock.write((name + "\n").encode())
+        self._tables_list_written = True

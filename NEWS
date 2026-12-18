@@ -18,6 +18,11 @@
    reading many refs quadratic in the number of packed refs.
    (Jelmer Vernooĳ, #2627)
 
+ * Write reftable files and ``tables.list`` atomically through ``GitFile``,
+   holding ``tables.list.lock`` across read-modify-write ref updates so
+   concurrent readers never see partial writes and compare-and-swap updates
+   read under the lock. (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

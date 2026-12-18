@@ -7,6 +7,10 @@
  * Fix smart HTTP fetch failures when the server sends a pack before
    acknowledging readiness under ``no-done``. (#2613)
 
+ * Fix the packed-refs cache never being reused on Windows, which made
+   reading many refs quadratic in the number of packed refs.
+   (Jelmer Vernooĳ, #2627)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

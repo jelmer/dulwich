@@ -6633,6 +6633,53 @@ class SubmoduleTests(PorcelainTestCase):
         )
         self.assertEqual([], os.listdir(outside))
 
+    def test_update_rejects_nonempty_directory(self) -> None:
+        # A .git file added after other entries would not get the GIT~1
+        # short name on NTFS, and could then be overwritten through GIT~2.
+        self._build_malicious_submodule_repo(b"sub")
+        allow_file_transport(self.repo)
+        sub = os.path.join(self.repo.path, "sub")
+        os.mkdir(sub)
+        with open(os.path.join(sub, "g i t"), "wb") as f:
+            f.write(b"x")
+        self.assertRaises(
+            porcelain.Error,
+            porcelain.submodule_update,
+            self.repo,
+            init=True,
+        )
+        self.assertEqual(["g i t"], os.listdir(sub))
+        self.assertFalse(
+            os.path.exists(os.path.join(self.repo.controldir(), "modules", "sub"))
+        )
+
+    def test_update_rejects_dotgit_directory(self) -> None:
+        self._build_malicious_submodule_repo(b"sub")
+        allow_file_transport(self.repo)
+        sub = os.path.join(self.repo.path, "sub")
+        os.makedirs(os.path.join(sub, ".git"))
+        self.assertRaises(
+            porcelain.Error,
+            porcelain.submodule_update,
+            self.repo,
+            init=True,
+        )
+        self.assertEqual([".git"], os.listdir(sub))
+
+    def test_update_replaces_placeholder(self) -> None:
+        self._build_malicious_submodule_repo(b"sub")
+        allow_file_transport(self.repo)
+        sub = os.path.join(self.repo.path, "sub")
+        os.mkdir(sub)
+        with open(os.path.join(sub, ".git"), "wb") as f:
+            f.write(b"gitdir: elsewhere\n")
+        porcelain.submodule_update(self.repo, init=True)
+        self.assertEqual([".git", "post-checkout"], sorted(os.listdir(sub)))
+        with open(os.path.join(sub, ".git")) as f:
+            self.assertEqual(
+                f"gitdir: {os.path.join('..', '.git', 'modules', 'sub')}\n", f.read()
+            )
+
     def test_check_submodule_path(self) -> None:
         # .git and .. components are rejected on every platform.
         for bad in (b".git/hooks", b"..", b"a/../b", b"/abs", b".git"):

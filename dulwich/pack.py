@@ -4677,12 +4677,16 @@ class Pack:
         if self._bitmap is None:
             from .bitmap import read_bitmap
 
+            index = self.index
+            checksum = self.get_stored_checksum()
             try:
                 self._bitmap = read_bitmap(
                     self._bitmap_path,
-                    pack_index=self.index,
-                    pack_checksum=self.get_stored_checksum(),
+                    pack_index=index,
+                    pack_checksum=checksum,
                 )
+            except FileNotFoundError:
+                return None
             except ChecksumMismatch:
                 # The bitmap records the checksum of the pack it was built for.
                 # A mismatch means it is stale or was swapped in from another
@@ -4717,12 +4721,9 @@ class Pack:
         from .bitmap import generate_bitmap, write_bitmap
 
         # Check if bitmap already exists
-        try:
-            existing = self.bitmap
-            if existing is not None:
-                return existing
-        except FileNotFoundError:
-            pass  # No bitmap, we'll generate one
+        existing = self.bitmap
+        if existing is not None:
+            return existing
 
         # Generate new bitmap
         if progress:

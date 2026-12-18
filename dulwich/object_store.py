@@ -1442,7 +1442,9 @@ class PackBasedObjectStore(PackCapableObjectStore, PackedObjectContainer):
         old_packs = {p.name(): p for p in self.packs}
         for name, pack in old_packs.items():
             objects.update(
-                (obj, None) for obj in pack.iterobjects() if obj.id not in exclude
+                (obj, None)
+                for obj in pack.iterobjects()
+                if obj.get_id(self.object_format) not in exclude
             )
 
         # Only create a new pack if there are objects to pack

@@ -317,6 +317,25 @@ class GCTestCase(TestCase):
         self.assertGreater(stats.bytes_freed, 0)
         self.assertNotIn(unreachable_blob.id, self.repo.object_store)
 
+    def test_packed_objects_pruned_sha256(self):
+        """Test that packed objects are pruned in a SHA-256 repository."""
+        path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, path)
+        with Repo.init_bare(path, object_format="sha256") as repo:
+            blob = Blob.from_string(b"unreachable packed content")
+            oid = blob.get_id(repo.object_format)
+            repo.object_store.add_object(blob)
+            repo.object_store.pack_loose_objects(progress=no_op_progress)
+            self.assertTrue(repo.object_store.contains_packed(oid))
+
+            stats = garbage_collect(
+                repo, prune=True, grace_period=None, progress=no_op_progress
+            )
+            self.assertEqual({oid}, stats.pruned_objects)
+
+        with Repo(path) as repo:
+            self.assertNotIn(oid, repo.object_store)
+
     def test_garbage_collect_with_progress(self):
         """Test garbage collection with progress callback."""
         # Create some objects

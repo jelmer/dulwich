@@ -106,7 +106,16 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+import types
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+    Set,
+)
 from contextlib import closing, suppress
 from io import BufferedReader, BytesIO
 from struct import unpack_from
@@ -4198,6 +4207,80 @@ def default_user_agent_string() -> str:
     return "git/dulwich/{}".format(".".join([str(x) for x in dulwich.__version__]))
 
 
+_UNRESERVED_OCTETS = frozenset(
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+)
+_DEFAULT_HTTP_PORTS = {"http": 80, "https": 443}
+_BAD_PCT_RE = re.compile(r"%(?![0-9A-Fa-f]{2})|%00")
+_PCT_HEX_RE = re.compile(r"%([0-9A-Fa-f]{2})")
+
+
+def _normalize_url_path(path: str) -> str | None:
+    """Normalize a URL path like C Git's ``url_normalize`` (RFC 3986)."""
+    if _BAD_PCT_RE.search(path):
+        return None
+    decoded = _PCT_HEX_RE.sub(
+        lambda m: chr(b) if (b := int(m[1], 16)) in _UNRESERVED_OCTETS else f"%{b:02X}",
+        path or "/",
+    )
+    segments: list[str] = []
+    for seg in decoded.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if not segments:
+                return None
+            segments.pop()
+        else:
+            segments.append(seg)
+    return "/" + "/".join(segments)
+
+
+def _normalize_http_url(parsed: ParseResult) -> ParseResult | None:
+    """Normalize scheme, default port, and dot-segments for ``http.<url>`` matching."""
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port == 0:
+        return None
+    norm_path = _normalize_url_path(parsed.path)
+    if norm_path is None:
+        return None
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname
+    if host is not None:
+        netloc = f"[{host}]" if ":" in host else host
+        if port is not None and port != _DEFAULT_HTTP_PORTS.get(scheme):
+            netloc = f"{netloc}:{port}"
+        if parsed.username is not None:
+            userinfo = parsed.netloc.rpartition("@")[0]
+            netloc = f"{userinfo}@{netloc}"
+    else:
+        netloc = parsed.netloc
+    return parsed._replace(scheme=scheme, netloc=netloc, path=norm_path)
+
+
+def _match_http_url(url: str, config_url: str) -> bool:
+    """Return whether ``url`` matches an ``http.<url>`` config pattern."""
+    norm_url = _normalize_http_url(urlparse(url))
+    if norm_url is None:
+        return False
+    parsed_config_url = urlparse(config_url)
+    if parsed_config_url.scheme and parsed_config_url.netloc:
+        norm_config = _normalize_http_url(parsed_config_url)
+        if norm_config is None or not match_urls(norm_url, norm_config):
+            return False
+        if any(sep in norm_url.path for sep in ("%2F", "%5C", "\\")):
+            alt_path = _normalize_url_path(re.sub(r"%2F|%5C|\\", "/", norm_url.path))
+            if alt_path is None or not match_urls(
+                norm_url._replace(path=alt_path), norm_config
+            ):
+                return False
+        return True
+    return match_partial_url(norm_url, config_url)
+
+
 def _urlmatch_http_sections(
     config: Config, url: str | None
 ) -> Iterator[tuple[bytes, ...]]:
@@ -4214,7 +4297,6 @@ def _urlmatch_http_sections(
       Config section tuples that match the URL, ordered by specificity
     """
     encoding = getattr(config, "encoding", None) or sys.getdefaultencoding()
-    parsed_url = urlparse(url) if url else None
 
     # Collect all matching sections with their specificity
     # (specificity is based on URL path length - longer = more specific)
@@ -4227,20 +4309,15 @@ def _urlmatch_http_sections(
         if len(config_section) < 2:
             # Global http section (least specific)
             matching_sections.append((0, config_section))
-        elif parsed_url is not None:
+        elif url is not None:
             # URL-specific http section - only match if we have a URL
             config_url = config_section[1].decode(encoding)
-            parsed_config_url = urlparse(config_url)
-
-            is_match = False
-            if parsed_config_url.scheme and parsed_config_url.netloc:
-                is_match = match_urls(parsed_url, parsed_config_url)
-            else:
-                is_match = match_partial_url(parsed_url, config_url)
-
-            if is_match:
-                # Calculate specificity based on URL path length
-                specificity = len(parsed_config_url.path.rstrip("/"))
+            if _match_http_url(url, config_url):
+                norm_cfg = _normalize_http_url(urlparse(config_url))
+                cfg_path = (
+                    norm_cfg.path if norm_cfg is not None else urlparse(config_url).path
+                )
+                specificity = len(cfg_path.rstrip("/"))
                 matching_sections.append((specificity, config_section))
 
     # Sort by specificity (least specific first)
@@ -4372,6 +4449,59 @@ def _buffer_or_stream(data: Iterator[bytes], limit: int) -> bytes | Iterator[byt
     return stream()
 
 
+def _get_extra_headers(
+    config: Config,
+    url: str | None,
+    *,
+    warn: bool = False,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Collect matching ``http.extraHeader`` values and their URL scopes."""
+    encoding = getattr(config, "encoding", None) or sys.getdefaultencoding()
+    headers: dict[str, str] = {}
+    scoped_urls: dict[str, str] = {}
+    for section in _urlmatch_http_sections(config, url):
+        try:
+            extra_headers = config.get_multivar(section, b"extraHeader")
+        except KeyError:
+            continue
+
+        scope = section[1].decode(encoding) if len(section) > 1 else None
+        for extra_header in extra_headers:
+            if not extra_header:
+                if warn:
+                    logger.warning("Ignoring empty http.extraHeader value")
+                continue
+            if b": " not in extra_header:
+                if warn:
+                    logger.warning(
+                        "Ignoring invalid http.extraHeader value %r (missing ': ' separator)",
+                        extra_header,
+                    )
+                continue
+            header_name, header_value = extra_header.split(b": ", 1)
+            try:
+                decoded_name = header_name.decode("utf-8")
+                decoded_value = header_value.decode("utf-8")
+            except UnicodeDecodeError as e:
+                if warn:
+                    logger.warning(
+                        "Ignoring http.extraHeader with invalid UTF-8: %s", e
+                    )
+                continue
+            for existing in list(headers):
+                if (
+                    existing.lower() == decoded_name.lower()
+                    and existing != decoded_name
+                ):
+                    del headers[existing]
+            headers[decoded_name] = decoded_value
+            if scope is not None:
+                scoped_urls[decoded_name.lower()] = scope
+            else:
+                scoped_urls.pop(decoded_name.lower(), None)
+    return headers, scoped_urls
+
+
 def default_urllib3_manager(
     config: Config | None,
     pool_manager_cls: type | None = None,
@@ -4475,31 +4605,8 @@ def default_urllib3_manager(
 
     # Check for extra headers in config with URL matching
     if config is not None:
-        # Apply extra headers from least specific to most specific
-        for section in _urlmatch_http_sections(config, base_url):
-            try:
-                extra_headers = config.get_multivar(section, b"extraHeader")
-            except KeyError:
-                continue
-
-            for extra_header in extra_headers:
-                if not extra_header:
-                    logger.warning("Ignoring empty http.extraHeader value")
-                    continue
-                if b": " not in extra_header:
-                    logger.warning(
-                        "Ignoring invalid http.extraHeader value %r (missing ': ' separator)",
-                        extra_header,
-                    )
-                    continue
-                # Parse the header (format: "Header-Name: value")
-                header_name, header_value = extra_header.split(b": ", 1)
-                try:
-                    headers[header_name.decode("utf-8")] = header_value.decode("utf-8")
-                except UnicodeDecodeError as e:
-                    logger.warning(
-                        "Ignoring http.extraHeader with invalid UTF-8: %s", e
-                    )
+        extra_headers_dict, _ = _get_extra_headers(config, base_url, warn=True)
+        headers.update(extra_headers_dict)
 
     kwargs: dict[str, str | float | None] = {
         "ca_certs": ca_certs,
@@ -5447,6 +5554,9 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             self._auth_origin = self._origin(base_url)
 
         self.config = config
+        self._scoped_extra_headers: dict[str, str] = {}
+        if config is not None:
+            _, self._scoped_extra_headers = _get_extra_headers(config, base_url)
 
         super().__init__(
             base_url=base_url,
@@ -5481,6 +5591,15 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             path = path.decode("utf-8")
         return urljoin(self._base_url, path).rstrip("/") + "/"
 
+    def _filter_scoped_headers(
+        self, url: str, req_headers: MutableMapping[str, str]
+    ) -> MutableMapping[str, str]:
+        for key in list(req_headers):
+            scope = self._scoped_extra_headers.get(key.lower())
+            if scope is not None and not _match_http_url(url, scope):
+                del req_headers[key]
+        return req_headers
+
     def _http_request(
         self,
         url: str,
@@ -5488,9 +5607,12 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
         data: bytes | Iterator[bytes] | None = None,
         raise_for_status: bool = True,
     ) -> tuple["HTTPResponse", Callable[[int], bytes]]:
+        import urllib3
         import urllib3.exceptions
 
         req_headers = dict(self.pool_manager.headers)
+        if self._scoped_extra_headers:
+            self._filter_scoped_headers(url, req_headers)
         if headers is not None:
             req_headers.update(headers)
         req_headers["Pragma"] = "no-cache"
@@ -5504,8 +5626,57 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             else:
                 req_headers.pop("authorization", None)
 
+        last_url = url
+        hooked = False
+        manager = self.pool_manager
+        if self._scoped_extra_headers:
+            base_pm = (
+                manager._pool_manager
+                if isinstance(manager, AuthCallbackPoolManager)
+                else manager
+            )
+            if isinstance(base_pm, urllib3.PoolManager):
+                hooked = True
+                scoped_pm = copy.copy(base_pm)
+
+                def urlopen(
+                    pm_self: urllib3.PoolManager,
+                    method: str,
+                    hop_url: str,
+                    redirect: bool = True,
+                    **kw: object,
+                ) -> urllib3.BaseHTTPResponse:
+                    nonlocal last_url
+                    last_url = hop_url
+                    raw_hdrs = kw.get("headers")
+                    hdrs: MutableMapping[str, str] = (
+                        cast(MutableMapping[str, str], raw_hdrs.copy())  # type: ignore[attr-defined]
+                        if isinstance(raw_hdrs, Mapping)
+                        else dict(pm_self.headers)
+                    )
+                    kw["headers"] = self._filter_scoped_headers(hop_url, hdrs)
+                    return type(pm_self).urlopen(
+                        pm_self,
+                        method,
+                        hop_url,
+                        redirect=redirect,
+                        **kw,
+                    )
+
+                scoped_pm.urlopen = types.MethodType(urlopen, scoped_pm)  # type: ignore[method-assign]
+                if isinstance(manager, AuthCallbackPoolManager):
+                    auth_manager = AuthCallbackPoolManager(
+                        scoped_pm,
+                        auth_callback=manager._auth_callback,
+                        proxy_auth_callback=manager._proxy_auth_callback,
+                    )
+                    auth_manager._auth_attempts = manager._auth_attempts
+                    manager = auth_manager
+                else:
+                    manager = scoped_pm
+
         try:
-            request_kwargs = {
+            request_kwargs: dict[str, object] = {
                 "headers": req_headers,
                 "preload_content": False,
             }
@@ -5513,10 +5684,10 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
                 request_kwargs["timeout"] = self._timeout
 
             if data is None:
-                resp = self.pool_manager.request("GET", url, **request_kwargs)  # type: ignore[arg-type]
+                resp = manager.request("GET", url, **request_kwargs)  # type: ignore[arg-type]
             else:
                 request_kwargs["body"] = data
-                resp = self.pool_manager.request("POST", url, **request_kwargs)  # type: ignore[arg-type]
+                resp = manager.request("POST", url, **request_kwargs)  # type: ignore[arg-type]
         except urllib3.exceptions.HTTPError as e:
             raise GitProtocolError(str(e)) from e
         assert resp is not None
@@ -5532,7 +5703,7 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
                 raise GitProtocolError(f"unexpected http resp {resp.status} for {url}")
 
         resp.content_type = resp.headers.get("Content-Type")  # type: ignore[union-attr]
-        resp_url = resp.geturl()
+        resp_url = last_url if hooked else resp.geturl()
         resp.redirect_location = resp_url if resp_url != url else ""  # type: ignore[union-attr]
         return resp, _wrap_urllib3_exceptions(resp.read)  # type: ignore[return-value]
 

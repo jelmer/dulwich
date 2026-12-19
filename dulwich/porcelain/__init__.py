@@ -4623,6 +4623,7 @@ def upload_pack(
     path: str | os.PathLike[str] = ".",
     inf: BinaryIO | None = None,
     outf: BinaryIO | None = None,
+    namespace: str | bytes | None = None,
 ) -> int:
     """Upload a pack file after negotiating its contents using smart protocol.
 
@@ -4630,6 +4631,8 @@ def upload_pack(
       path: Path to the repository
       inf: Input stream to communicate with client
       outf: Output stream to communicate with client
+      namespace: Optional ref namespace to serve (like GIT_NAMESPACE);
+        refs outside refs/namespaces/<namespace>/ are hidden from the client
     """
     if outf is None:
         outf = sys.stdout.buffer
@@ -4640,7 +4643,9 @@ def upload_pack(
     assert inf is not None
 
     path = os.path.expanduser(path)
-    backend = FileSystemBackend(path)
+    if isinstance(namespace, str):
+        namespace = namespace.encode(DEFAULT_ENCODING)
+    backend = FileSystemBackend(path, namespace=namespace)
 
     def send_fn(data: bytes) -> None:
         outf.write(data)
@@ -4657,6 +4662,7 @@ def receive_pack(
     path: str | os.PathLike[str] = ".",
     inf: BinaryIO | None = None,
     outf: BinaryIO | None = None,
+    namespace: str | bytes | None = None,
 ) -> int:
     """Receive a pack file after negotiating its contents using smart protocol.
 
@@ -4664,6 +4670,8 @@ def receive_pack(
       path: Path to the repository
       inf: Input stream to communicate with client
       outf: Output stream to communicate with client
+      namespace: Optional ref namespace to serve (like GIT_NAMESPACE);
+        refs outside refs/namespaces/<namespace>/ are hidden from the client
     """
     if outf is None:
         outf = sys.stdout.buffer
@@ -4674,7 +4682,9 @@ def receive_pack(
     assert inf is not None
 
     path = os.path.expanduser(path)
-    backend = FileSystemBackend(path)
+    if isinstance(namespace, str):
+        namespace = namespace.encode(DEFAULT_ENCODING)
+    backend = FileSystemBackend(path, namespace=namespace)
 
     def send_fn(data: bytes) -> None:
         outf.write(data)

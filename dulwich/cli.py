@@ -186,10 +186,6 @@ __all__ = [
     "write_columns",
 ]
 
-# TODO: Add support for GIT_NAMESPACE environment variable by wrapping
-# repository refs with NamespacedRefsContainer when the environment
-# variable is set. See issue #1809 and dulwich.refs.NamespacedRefsContainer.
-
 import argparse
 import contextlib
 import io
@@ -3650,7 +3646,9 @@ class cmd_receive_pack(Command):
         parser = argparse.ArgumentParser()
         parser.add_argument("gitdir", nargs="?", default=".", help="Git directory")
         parsed_args = parser.parse_args(args)
-        porcelain.receive_pack(parsed_args.gitdir)
+        porcelain.receive_pack(
+            parsed_args.gitdir, namespace=os.environ.get("GIT_NAMESPACE") or None
+        )
 
 
 class cmd_upload_pack(Command):
@@ -3665,7 +3663,9 @@ class cmd_upload_pack(Command):
         parser = argparse.ArgumentParser()
         parser.add_argument("gitdir", nargs="?", default=".", help="Git directory")
         parsed_args = parser.parse_args(args)
-        porcelain.upload_pack(parsed_args.gitdir)
+        porcelain.upload_pack(
+            parsed_args.gitdir, namespace=os.environ.get("GIT_NAMESPACE") or None
+        )
 
 
 class cmd_shortlog(Command):

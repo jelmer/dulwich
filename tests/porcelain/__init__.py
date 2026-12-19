@@ -9368,6 +9368,22 @@ class UploadPackTests(PorcelainTestCase):
         self.assertEqual([b"0000"], outlines)
         self.assertEqual(0, exitcode)
 
+    def test_upload_pack_namespace(self) -> None:
+        [c1] = build_commit_graph(self.repo.object_store, [[1]])
+        self.repo.refs[b"refs/heads/master"] = c1.id
+        self.repo.refs[b"refs/namespaces/foo/refs/heads/feature"] = c1.id
+        outf = BytesIO()
+        exitcode = porcelain.upload_pack(
+            self.repo.path, BytesIO(b"0000"), outf, namespace="foo"
+        )
+        self.assertEqual(0, exitcode)
+        advertised = [
+            line[4:].split(b"\x00")[0].split(b" ", 1)[1]
+            for line in outf.getvalue().splitlines()
+            if line != b"0000"
+        ]
+        self.assertEqual([b"refs/heads/feature"], advertised)
+
 
 class ReceivePackTests(PorcelainTestCase):
     """Tests for receive_pack."""
@@ -9401,6 +9417,22 @@ class ReceivePackTests(PorcelainTestCase):
             outlines,
         )
         self.assertEqual(0, exitcode)
+
+    def test_receive_pack_namespace(self) -> None:
+        [c1] = build_commit_graph(self.repo.object_store, [[1]])
+        self.repo.refs[b"refs/heads/master"] = c1.id
+        self.repo.refs[b"refs/namespaces/foo/refs/heads/feature"] = c1.id
+        outf = BytesIO()
+        exitcode = porcelain.receive_pack(
+            self.repo.path, BytesIO(b"0000"), outf, namespace=b"foo"
+        )
+        self.assertEqual(0, exitcode)
+        advertised = [
+            line[4:].split(b"\x00")[0].split(b" ", 1)[1]
+            for line in outf.getvalue().splitlines()
+            if line != b"0000"
+        ]
+        self.assertEqual([b"refs/heads/feature"], advertised)
 
 
 class BranchListTests(PorcelainTestCase):

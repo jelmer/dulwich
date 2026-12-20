@@ -146,7 +146,12 @@ class ArchiveTests(TestCase):
             b".git/hooks/pre-commit",
             b"..\\evil.txt",
             b".git\\hooks\\pre-commit",
-            b"visible.txt:hidden",
+            b".git:evil",
+            b".git::$INDEX_ALLOCATION",
+            b".Git. :stream",
+            b"git~1",
+            b"git~1:evil",
+            b"git~1::$INDEX_ALLOCATION",
             b"..",
             b".git",
             b".GIT",
@@ -169,6 +174,33 @@ class ArchiveTests(TestCase):
         self.assertTrue(_is_unsafe_archive_path(b""))
         self.assertFalse(_is_unsafe_archive_path(b"good.txt"))
         self.assertFalse(_is_unsafe_archive_path(b"sub/dir/good.txt"))
+        self.assertFalse(_is_unsafe_archive_path(b"usb:btusb"))
+        self.assertFalse(_is_unsafe_archive_path(b"visible.txt:hidden"))
+        self.assertFalse(_is_unsafe_archive_path(b"file:with:colons.txt"))
+        self.assertFalse(_is_unsafe_archive_path(b"sub/usb:btusb"))
+
+    def test_tar_stream_allows_colon_paths(self) -> None:
+        """Filenames with colons that are not .git streams can be archived."""
+        store = MemoryObjectStore()
+        blob = Blob.from_string(b"colon content\n")
+        store.add_object(blob)
+
+        subtree = Tree()
+        subtree.add(b"usb:btusb", 0o100644, blob.id)
+        store.add_object(subtree)
+
+        root_tree = Tree()
+        root_tree.add(b"visible.txt:hidden", 0o100644, blob.id)
+        root_tree.add(b"drivers", 0o040000, subtree.id)
+        store.add_object(root_tree)
+
+        stream = b"".join(tar_stream(store, root_tree, 0))
+        tf = tarfile.TarFile(fileobj=BytesIO(stream))
+        self.addCleanup(tf.close)
+
+        self.assertCountEqual(
+            ["visible.txt:hidden", "drivers/usb:btusb"], tf.getnames()
+        )
 
     def test_unsafe_path_nested_in_subtree(self) -> None:
         """A ``.git`` directory hidden under a benign parent is still rejected."""

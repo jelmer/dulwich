@@ -1,5 +1,9 @@
 1.2.23	UNRELEASED
 
+ * Allow ordinary colons in ``tar_stream`` archive paths while still
+   rejecting ``.git`` and ``git~1`` NTFS alternate-data-stream spellings.
+   (#2597)
+
  * Fix ``garbage_collect`` reporting unreachable packed objects as pruned
    but keeping them in SHA-256 repositories. (Jelmer Vernooĳ, #2629)
 

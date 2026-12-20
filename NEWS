@@ -1,5 +1,8 @@
 1.2.23	UNRELEASED
 
+ * HARDEN: Do not send ``http.<url>.extraHeader`` values to URLs outside
+   their scope when following a redirect. (Ashwin Nair, #2633)
+
  * Fix ``garbage_collect`` reporting unreachable packed objects as pruned
    but keeping them in SHA-256 repositories. (Jelmer Vernooĳ, #2629)
 

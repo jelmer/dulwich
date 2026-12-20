@@ -59,8 +59,8 @@ class TestCredentialHelpersUtils(TestCase):
         self.assertFalse(match_urls(urlparse("https://example.com/priv"), prefix))
 
     def test_match_urls_default_port(self) -> None:
-        # Like git's urlmatch, an omitted port is the scheme's default
-        # port, so spelling it out must not change the match.
+        # An omitted port is the scheme's default port -- the same
+        # endpoint -- so spelling it out must not change the match.
         self.assertTrue(
             match_urls(
                 urlparse("https://example.com/repo"),
@@ -77,6 +77,18 @@ class TestCredentialHelpersUtils(TestCase):
             match_urls(
                 urlparse("http://example.com/repo"),
                 urlparse("http://example.com:80/repo"),
+            )
+        )
+        self.assertTrue(
+            match_urls(
+                urlparse("ssh://example.com/repo"),
+                urlparse("ssh://example.com:22/repo"),
+            )
+        )
+        self.assertTrue(
+            match_urls(
+                urlparse("git+ssh://example.com/repo"),
+                urlparse("git+ssh://example.com:22/repo"),
             )
         )
         # Non-default ports still have to match exactly.

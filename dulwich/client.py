@@ -4250,6 +4250,52 @@ def _urlmatch_http_sections(
         yield section
 
 
+def _http_extra_headers(
+    config: Config, url: str | None, warn: bool = True
+) -> dict[str, str]:
+    """Return the http.extraHeader values that apply to a URL.
+
+    Args:
+      config: Git configuration object
+      url: URL the headers are for (if None, only the global http section applies)
+      warn: Whether to log a warning for each value that is ignored
+
+    Returns:
+      Dictionary mapping header names to values, with values from more
+      specific URL sections overriding less specific ones
+    """
+    headers: dict[str, str] = {}
+    # Apply extra headers from least specific to most specific
+    for section in _urlmatch_http_sections(config, url):
+        try:
+            extra_headers = config.get_multivar(section, b"extraHeader")
+        except KeyError:
+            continue
+
+        for extra_header in extra_headers:
+            if not extra_header:
+                if warn:
+                    logger.warning("Ignoring empty http.extraHeader value")
+                continue
+            if b": " not in extra_header:
+                if warn:
+                    logger.warning(
+                        "Ignoring invalid http.extraHeader value %r (missing ': ' separator)",
+                        extra_header,
+                    )
+                continue
+            # Parse the header (format: "Header-Name: value")
+            header_name, header_value = extra_header.split(b": ", 1)
+            try:
+                headers[header_name.decode("utf-8")] = header_value.decode("utf-8")
+            except UnicodeDecodeError as e:
+                if warn:
+                    logger.warning(
+                        "Ignoring http.extraHeader with invalid UTF-8: %s", e
+                    )
+    return headers
+
+
 class AuthCallbackPoolManager:
     """Pool manager wrapper that handles authentication callbacks."""
 
@@ -4345,6 +4391,10 @@ class AuthCallbackPoolManager:
 # sent with a Content-Length header; larger bodies are streamed with
 # Transfer-Encoding: chunked. Matches C git's GIT_HTTP_POST_BUFFER_DEFAULT.
 DEFAULT_POST_BUFFER_SIZE = 1024 * 1024
+
+# Maximum number of redirects followed for one HTTP request. Matches the
+# CURLOPT_MAXREDIRS value C git sets.
+_MAX_HTTP_REDIRECTS = 20
 
 
 def _buffer_or_stream(data: Iterator[bytes], limit: int) -> bytes | Iterator[bytes]:
@@ -4473,33 +4523,8 @@ def default_urllib3_manager(
 
     headers = {"User-agent": user_agent}
 
-    # Check for extra headers in config with URL matching
     if config is not None:
-        # Apply extra headers from least specific to most specific
-        for section in _urlmatch_http_sections(config, base_url):
-            try:
-                extra_headers = config.get_multivar(section, b"extraHeader")
-            except KeyError:
-                continue
-
-            for extra_header in extra_headers:
-                if not extra_header:
-                    logger.warning("Ignoring empty http.extraHeader value")
-                    continue
-                if b": " not in extra_header:
-                    logger.warning(
-                        "Ignoring invalid http.extraHeader value %r (missing ': ' separator)",
-                        extra_header,
-                    )
-                    continue
-                # Parse the header (format: "Header-Name: value")
-                header_name, header_value = extra_header.split(b": ", 1)
-                try:
-                    headers[header_name.decode("utf-8")] = header_value.decode("utf-8")
-                except UnicodeDecodeError as e:
-                    logger.warning(
-                        "Ignoring http.extraHeader with invalid UTF-8: %s", e
-                    )
+        headers.update(_http_extra_headers(config, base_url))
 
     kwargs: dict[str, str | float | None] = {
         "ca_certs": ca_certs,
@@ -5417,6 +5442,13 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
         self._auth_callback = auth_callback
         self._proxy_auth_callback = proxy_auth_callback
 
+        # http.<url>.extraHeader values only apply to the URLs they are
+        # configured for. default_urllib3_manager() stores the ones matching
+        # base_url as default headers on the pool manager; _http_request
+        # replaces those with the ones matching each request's URL, so that
+        # they do not follow a redirect to a URL they were not configured for.
+        self._scoped_header_names: frozenset[str] = frozenset()
+        self._apply_scoped_headers = pool_manager is None and config is not None
         if pool_manager is None:
             self.pool_manager = default_urllib3_manager(
                 config,
@@ -5425,6 +5457,11 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
                 auth_callback=auth_callback,
                 proxy_auth_callback=proxy_auth_callback,
             )
+            if config is not None:
+                self._scoped_header_names = frozenset(
+                    name.lower()
+                    for name in _http_extra_headers(config, base_url, warn=False)
+                )
         else:
             # Use provided pool manager as-is
             # If you want callbacks with a custom pool manager, wrap it yourself
@@ -5481,16 +5518,17 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
             path = path.decode("utf-8")
         return urljoin(self._base_url, path).rstrip("/") + "/"
 
-    def _http_request(
-        self,
-        url: str,
-        headers: dict[str, str] | None = None,
-        data: bytes | Iterator[bytes] | None = None,
-        raise_for_status: bool = True,
-    ) -> tuple["HTTPResponse", Callable[[int], bytes]]:
-        import urllib3.exceptions
-
-        req_headers = dict(self.pool_manager.headers)
+    def _request_headers(
+        self, url: str, headers: dict[str, str] | None
+    ) -> dict[str, str]:
+        """Return the headers to send with a request to url."""
+        req_headers = {
+            name: value
+            for name, value in self.pool_manager.headers.items()
+            if name.lower() not in self._scoped_header_names
+        }
+        if self._apply_scoped_headers and self.config is not None:
+            req_headers.update(_http_extra_headers(self.config, url, warn=False))
         if headers is not None:
             req_headers.update(headers)
         req_headers["Pragma"] = "no-cache"
@@ -5503,20 +5541,49 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
                 req_headers["authorization"] = self._auth_header
             else:
                 req_headers.pop("authorization", None)
+        return req_headers
 
+    def _http_request(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        data: bytes | Iterator[bytes] | None = None,
+        raise_for_status: bool = True,
+    ) -> tuple["HTTPResponse", Callable[[int], bytes]]:
+        import urllib3.exceptions
+
+        method = "GET" if data is None else "POST"
+        request_url = url
         try:
-            request_kwargs = {
-                "headers": req_headers,
-                "preload_content": False,
-            }
-            if self._timeout is not None:
-                request_kwargs["timeout"] = self._timeout
-
-            if data is None:
-                resp = self.pool_manager.request("GET", url, **request_kwargs)  # type: ignore[arg-type]
+            for _ in range(_MAX_HTTP_REDIRECTS + 1):
+                request_kwargs = {
+                    "headers": self._request_headers(request_url, headers),
+                    "preload_content": False,
+                    # Redirects are followed below rather than by urllib3, so
+                    # that each hop gets the headers configured for its own URL.
+                    "redirect": False,
+                }
+                if self._timeout is not None:
+                    request_kwargs["timeout"] = self._timeout
+                if data is not None:
+                    request_kwargs["body"] = data
+                resp = self.pool_manager.request(method, request_url, **request_kwargs)  # type: ignore[arg-type]
+                location = resp.get_redirect_location()
+                if not location:
+                    break
+                resp.drain_conn()
+                resp.release_conn()
+                if resp.status == 303:
+                    method = "GET"
+                    data = None
+                elif data is not None and not isinstance(data, bytes):
+                    raise GitProtocolError(
+                        f"Redirected from URL {request_url} to URL {location}, "
+                        "but the streamed request body cannot be sent again"
+                    )
+                request_url = urljoin(request_url, location)
             else:
-                request_kwargs["body"] = data
-                resp = self.pool_manager.request("POST", url, **request_kwargs)  # type: ignore[arg-type]
+                raise GitProtocolError(f"Too many redirects for {url}")
         except urllib3.exceptions.HTTPError as e:
             raise GitProtocolError(str(e)) from e
         assert resp is not None
@@ -5532,8 +5599,11 @@ class Urllib3HttpGitClient(AbstractHttpGitClient):
                 raise GitProtocolError(f"unexpected http resp {resp.status} for {url}")
 
         resp.content_type = resp.headers.get("Content-Type")  # type: ignore[union-attr]
-        resp_url = resp.geturl()
-        resp.redirect_location = resp_url if resp_url != url else ""  # type: ignore[union-attr]
+        if request_url != url:
+            resp.redirect_location = request_url  # type: ignore[union-attr]
+        else:
+            resp_url = resp.geturl()
+            resp.redirect_location = resp_url if resp_url != url else ""  # type: ignore[union-attr]
         return resp, _wrap_urllib3_exceptions(resp.read)  # type: ignore[return-value]
 
 

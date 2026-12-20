@@ -2069,6 +2069,21 @@ class HttpGitClientTests(TestCase):
                 preload_content=True,
             ):
                 base_url = url[: -len(tail)]
+                if base_url not in test_data:
+                    # The client follows the redirect to its target itself.
+                    [source] = [
+                        k for k, v in test_data.items() if v["redirect_url"] == base_url
+                    ]
+                    return HTTPResponse(
+                        body=BytesIO(test_data[source]["refs_data"]),
+                        headers={
+                            "Content-Type": "application/x-git-upload-pack-advertisement"
+                        },
+                        request_method=method,
+                        request_url=url,
+                        preload_content=preload_content,
+                        status=200,
+                    )
                 redirect_base_url = test_data[base_url]["location"]
                 redirect_url = redirect_base_url + tail
                 headers = {
@@ -2083,7 +2098,7 @@ class HttpGitClientTests(TestCase):
                     request_url = url
                     if redirect_base_url != base_url:
                         body = b""
-                        headers["location"] = test_data[base_url]["location"]
+                        headers["location"] = test_data[base_url]["location"] + tail
                         status = 301
 
                 return HTTPResponse(
@@ -2848,6 +2863,178 @@ class HttpGitClientTests(TestCase):
         self.assertIsInstance(c.pool_manager, AuthCallbackPoolManager)
         self.assertEqual(c._auth_callback, auth_callback)
         self.assertEqual(c._proxy_auth_callback, proxy_auth_callback)
+
+
+class HttpExtraHeaderRedirectTests(TestCase):
+    """http.<url>.extraHeader must not follow a redirect out of its scope."""
+
+    refs_data = (
+        b"001e# service=git-upload-pack\n00000032"
+        b"fb2bebf4919a011f0fd7cec085443d0031228e76 HEAD\n0000"
+    )
+    tail = "info/refs?service=git-upload-pack"
+
+    def setUp(self) -> None:
+        super().setUp()
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        # The servers are on localhost, so keep a proxy from the environment
+        # out of the way.
+        for name in ("https_proxy", "http_proxy", "all_proxy"):
+            for var in (name, name.upper()):
+                self.overrideEnv(var, None)
+
+        test = self
+        self.requests: list[tuple[int, str, str, dict[str, str]]] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def _respond(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
+                port = self.server.server_address[1]
+                test.requests.append(
+                    (port, self.command, self.path, dict(self.headers.items()))
+                )
+                target = test.redirects.get((port, self.path.split("?")[0]))
+                if target is not None:
+                    self.send_response(301)
+                    self.send_header("Location", target + "?" + self.path.split("?")[1])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.command == "POST":
+                    body = b"0000"
+                    content_type = "application/x-git-upload-pack-result"
+                else:
+                    body = test.refs_data
+                    content_type = "application/x-git-upload-pack-advertisement"
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = _respond
+            do_POST = _respond
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self.servers = []
+        for _ in range(2):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(
+                target=server.serve_forever, args=(0.05,), daemon=True
+            )
+            thread.start()
+            self.addCleanup(thread.join)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            self.servers.append(server)
+        self.port = self.servers[0].server_address[1]
+        self.other_port = self.servers[1].server_address[1]
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.other_origin = f"http://127.0.0.1:{self.other_port}"
+        self.redirects: dict[tuple[int, str], str] = {}
+
+        self.config = ConfigDict()
+        self.config.set(
+            (b"http", f"{self.origin}/repo.git".encode()),
+            b"extraHeader",
+            b"X-Private-Token: secret",
+        )
+        self.config.set((b"http",), b"extraHeader", b"X-Everywhere: yes")
+
+    def _token_by_request(self) -> list[tuple[int, str, str, str | None]]:
+        return [
+            (port, method, path.split("?")[0], headers.get("X-Private-Token"))
+            for port, method, path, headers in self.requests
+        ]
+
+    def test_header_sent_within_scope(self) -> None:
+        c = HttpGitClient(f"{self.origin}/repo.git/", config=self.config)
+        url = c._discover_references(b"git-upload-pack", f"{self.origin}/repo.git/")[2]
+        c._smart_request("git-upload-pack", url, b"0000")
+        self.assertEqual(
+            [
+                (self.port, "GET", "/repo.git/info/refs", "secret"),
+                (self.port, "POST", "/repo.git/git-upload-pack", "secret"),
+            ],
+            self._token_by_request(),
+        )
+
+    def test_not_forwarded_on_same_host_redirect(self) -> None:
+        self.redirects[(self.port, "/repo.git/info/refs")] = (
+            f"{self.origin}/moved.git/info/refs"
+        )
+        c = HttpGitClient(f"{self.origin}/repo.git/", config=self.config)
+        url = c._discover_references(b"git-upload-pack", f"{self.origin}/repo.git/")[2]
+        self.assertEqual(f"{self.origin}/moved.git/", url)
+        c._smart_request("git-upload-pack", url, b"0000")
+        self.assertEqual(
+            [
+                (self.port, "GET", "/repo.git/info/refs", "secret"),
+                (self.port, "GET", "/moved.git/info/refs", None),
+                (self.port, "POST", "/moved.git/git-upload-pack", None),
+            ],
+            self._token_by_request(),
+        )
+
+    def test_not_forwarded_on_cross_origin_redirect(self) -> None:
+        self.redirects[(self.port, "/repo.git/info/refs")] = (
+            f"{self.other_origin}/repo.git/info/refs"
+        )
+        c = HttpGitClient(f"{self.origin}/repo.git/", config=self.config)
+        url = c._discover_references(b"git-upload-pack", f"{self.origin}/repo.git/")[2]
+        self.assertEqual(f"{self.other_origin}/repo.git/", url)
+        c._smart_request("git-upload-pack", url, b"0000")
+        self.assertEqual(
+            [
+                (self.port, "GET", "/repo.git/info/refs", "secret"),
+                (self.other_port, "GET", "/repo.git/info/refs", None),
+                (self.other_port, "POST", "/repo.git/git-upload-pack", None),
+            ],
+            self._token_by_request(),
+        )
+
+    def test_unscoped_header_follows_redirect(self) -> None:
+        # A header from the plain [http] section applies to every URL.
+        self.redirects[(self.port, "/repo.git/info/refs")] = (
+            f"{self.other_origin}/repo.git/info/refs"
+        )
+        c = HttpGitClient(f"{self.origin}/repo.git/", config=self.config)
+        c._discover_references(b"git-upload-pack", f"{self.origin}/repo.git/")
+        self.assertEqual(
+            ["yes", "yes"],
+            [headers.get("X-Everywhere") for _, _, _, headers in self.requests],
+        )
+
+    def test_redirect_loop(self) -> None:
+        self.redirects[(self.port, "/repo.git/info/refs")] = (
+            f"{self.origin}/repo.git/info/refs"
+        )
+        c = HttpGitClient(f"{self.origin}/repo.git/", config=self.config)
+        with self.assertRaisesRegex(GitProtocolError, "Too many redirects"):
+            c._discover_references(b"git-upload-pack", f"{self.origin}/repo.git/")
+
+    def test_header_scoped_to_redirect_target(self) -> None:
+        # A header configured for the URL a redirect lands on is sent there.
+        self.config.set(
+            (b"http", f"{self.other_origin}/".encode()),
+            b"extraHeader",
+            b"X-Other-Token: other",
+        )
+        self.redirects[(self.port, "/repo.git/info/refs")] = (
+            f"{self.other_origin}/repo.git/info/refs"
+        )
+        c = HttpGitClient(f"{self.origin}/repo.git/", config=self.config)
+        c._discover_references(b"git-upload-pack", f"{self.origin}/repo.git/")
+        self.assertEqual(
+            [None, "other"],
+            [headers.get("X-Other-Token") for _, _, _, headers in self.requests],
+        )
 
 
 class TCPGitClientTests(TestCase):

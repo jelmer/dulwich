@@ -38,6 +38,23 @@ from urllib.parse import ParseResult, urlparse
 
 from .config import ConfigDict, SectionLike
 
+# Default ports per scheme, as in git's urlmatch: a URL without an
+# explicit port is equivalent to one spelling out the default port.
+_DEFAULT_PORTS = {
+    "ftp": 21,
+    "ftps": 990,
+    "git": 9418,
+    "http": 80,
+    "https": 443,
+    "ssh": 22,
+}
+
+
+def _effective_port(url: ParseResult) -> int | None:
+    if url.port is not None:
+        return url.port
+    return _DEFAULT_PORTS.get(url.scheme)
+
 
 def match_urls(url: ParseResult, url_prefix: ParseResult) -> bool:
     """Check if a URL matches a URL prefix.
@@ -52,7 +69,7 @@ def match_urls(url: ParseResult, url_prefix: ParseResult) -> bool:
     base_match = (
         url.scheme == url_prefix.scheme
         and url.hostname == url_prefix.hostname
-        and url.port == url_prefix.port
+        and _effective_port(url) == _effective_port(url_prefix)
     )
     user_match = url.username == url_prefix.username if url_prefix.username else True
     # Match the path on path-segment boundaries, like git's urlmatch: a config
@@ -67,16 +84,20 @@ def match_partial_url(valid_url: ParseResult, partial_url: str) -> bool:
     """Matches a parsed url with a partial url (no scheme/netloc)."""
     if "://" not in partial_url:
         parsed = urlparse("scheme://" + partial_url)
+        # Without a scheme there is no default port to normalise against:
+        # git does not match "example.com:443" against an https URL.
+        port_match = not parsed.port or valid_url.port == parsed.port
     else:
         parsed = urlparse(partial_url)
         if valid_url.scheme != parsed.scheme:
             return False
+        port_match = _effective_port(valid_url) == _effective_port(parsed)
 
     if any(
         (
             (parsed.hostname and valid_url.hostname != parsed.hostname),
             (parsed.username and valid_url.username != parsed.username),
-            (parsed.port and valid_url.port != parsed.port),
+            not port_match,
             (parsed.path and parsed.path.rstrip("/") != valid_url.path.rstrip("/")),
         ),
     ):

@@ -58,6 +58,47 @@ class TestCredentialHelpersUtils(TestCase):
         )
         self.assertFalse(match_urls(urlparse("https://example.com/priv"), prefix))
 
+    def test_match_urls_default_port(self) -> None:
+        # Like git's urlmatch, an omitted port is the scheme's default
+        # port, so spelling it out must not change the match.
+        self.assertTrue(
+            match_urls(
+                urlparse("https://example.com/repo"),
+                urlparse("https://example.com:443/repo"),
+            )
+        )
+        self.assertTrue(
+            match_urls(
+                urlparse("https://example.com:443/repo"),
+                urlparse("https://example.com/repo"),
+            )
+        )
+        self.assertTrue(
+            match_urls(
+                urlparse("http://example.com/repo"),
+                urlparse("http://example.com:80/repo"),
+            )
+        )
+        # Non-default ports still have to match exactly.
+        self.assertFalse(
+            match_urls(
+                urlparse("https://example.com/repo"),
+                urlparse("https://example.com:8443/repo"),
+            )
+        )
+        self.assertFalse(
+            match_urls(
+                urlparse("https://example.com:8443/repo"),
+                urlparse("https://example.com/repo"),
+            )
+        )
+        self.assertFalse(
+            match_urls(
+                urlparse("http://example.com/repo"),
+                urlparse("http://example.com:443/repo"),
+            )
+        )
+
     def test_match_partial_url(self) -> None:
         url = urlparse("https://github.com/jelmer/dulwich/")
         self.assertTrue(match_partial_url(url, "github.com"))

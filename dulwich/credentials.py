@@ -38,12 +38,17 @@ from urllib.parse import ParseResult, urlparse
 
 from .config import ConfigDict, SectionLike
 
-# Default ports per scheme, as in git's urlmatch: a URL without an
-# explicit port is equivalent to one spelling out the default port.
+# Default ports for the network schemes Dulwich can open (see
+# _get_transport_and_path_from_url in client.py); file: URLs have no
+# port. A URL that omits the port addresses the same endpoint as one
+# that spells the default out, so a credential or http config section
+# written one way must match a URL written the other -- otherwise the
+# configured helper or settings are silently skipped. Ports that are
+# not the scheme default still have to match exactly, so credentials
+# scoped to one port do not leak to another.
 _DEFAULT_PORTS = {
-    "ftp": 21,
-    "ftps": 990,
     "git": 9418,
+    "git+ssh": 22,
     "http": 80,
     "https": 443,
     "ssh": 22,
@@ -84,8 +89,10 @@ def match_partial_url(valid_url: ParseResult, partial_url: str) -> bool:
     """Matches a parsed url with a partial url (no scheme/netloc)."""
     if "://" not in partial_url:
         parsed = urlparse("scheme://" + partial_url)
-        # Without a scheme there is no default port to normalise against:
-        # git does not match "example.com:443" against an https URL.
+        # A schemeless partial does not say which scheme its port
+        # belongs to, so the port cannot be read as some scheme's
+        # default: compare it literally, rather than widening a
+        # "host:port" pattern to URLs that never spelled a port out.
         port_match = not parsed.port or valid_url.port == parsed.port
     else:
         parsed = urlparse(partial_url)

@@ -27,6 +27,7 @@ import sys
 import tempfile
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
 
@@ -39,6 +40,7 @@ from dulwich.refs import (
     DiskRefsContainer,
     NamespacedRefsContainer,
     SymrefLoop,
+    _packed_refs_key,
     _split_ref_line,
     check_ref_format,
     extract_branch_name,
@@ -518,6 +520,27 @@ class DictRefsContainerTests(RefsContainerTests, TestCase):
         self.assertEqual(self._refs[b"refs/heads/master"], master_sha)
 
 
+class PackedRefsKeyTests(TestCase):
+    def _stat_result(self, ctime_ns: int) -> os.stat_result:
+        return SimpleNamespace(  # type: ignore[return-value]
+            st_ino=1, st_dev=2, st_size=3, st_mtime_ns=4, st_ctime_ns=ctime_ns
+        )
+
+    def test_ctime_ignored_on_windows(self) -> None:
+        with patch.object(sys, "platform", "win32"):
+            self.assertEqual(
+                _packed_refs_key(self._stat_result(1)),
+                _packed_refs_key(self._stat_result(2)),
+            )
+
+    def test_ctime_compared_elsewhere(self) -> None:
+        with patch.object(sys, "platform", "linux"):
+            self.assertNotEqual(
+                _packed_refs_key(self._stat_result(1)),
+                _packed_refs_key(self._stat_result(2)),
+            )
+
+
 class DiskRefsContainerTests(RefsContainerTests, TestCase):
     def setUp(self) -> None:
         TestCase.setUp(self)
@@ -569,6 +592,13 @@ class DiskRefsContainerTests(RefsContainerTests, TestCase):
         other.add_packed_refs({b"refs/heads/packed": ONES})
 
         self.assertEqual(ONES, self._refs.get_packed_refs()[b"refs/heads/packed"])
+
+    def test_get_packed_refs_cached(self) -> None:
+        self._refs.get_packed_refs()
+
+        with patch("dulwich.refs.GitFile") as gitfile:
+            self._refs.get_packed_refs()
+        self.assertEqual([], gitfile.mock_calls)
 
     def test_get_packed_refs_reloads_when_created(self) -> None:
         os.remove(os.path.join(self._refs.path, b"packed-refs"))

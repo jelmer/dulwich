@@ -150,6 +150,29 @@ class SubmoduleTests(TestCase):
         # Test idempotency - calling again should not fail
         ensure_submodule_placeholder(repo, b"libs/mylib")
 
+    def test_ensure_submodule_placeholder_empty_directory(self) -> None:
+        repo_path = os.path.join(self.test_dir, "testrepo")
+        repo = Repo.init(repo_path, mkdir=True)
+        os.mkdir(os.path.join(repo_path, "sub"))
+
+        ensure_submodule_placeholder(repo, b"sub")
+
+        with open(os.path.join(repo_path, "sub", ".git"), "rb") as f:
+            self.assertEqual(b"gitdir: ../.git/modules/sub\n", f.read())
+
+    def test_ensure_submodule_placeholder_skips_nonempty_directory(self) -> None:
+        # A .git file added after other entries would not get the GIT~1
+        # short name on NTFS, and could then be overwritten through GIT~2.
+        repo_path = os.path.join(self.test_dir, "testrepo")
+        repo = Repo.init(repo_path, mkdir=True)
+        os.mkdir(os.path.join(repo_path, "sub"))
+        with open(os.path.join(repo_path, "sub", "g i t"), "wb") as f:
+            f.write(b"x")
+
+        ensure_submodule_placeholder(repo, b"sub")
+
+        self.assertEqual(["g i t"], os.listdir(os.path.join(repo_path, "sub")))
+
     @skipIf(sys.platform == "win32", "requires symlink support")
     def test_ensure_submodule_placeholder_refuses_symlink(self) -> None:
         repo_path = os.path.join(self.test_dir, "testrepo")

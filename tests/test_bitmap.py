@@ -1412,6 +1412,39 @@ class PackEnsureBitmapTests(unittest.TestCase):
         self.assertNotEqual(b"\x00" * 20, pack.get_stored_checksum())
         self.assertIsNone(pack.bitmap)
 
+    def test_bitmap_missing_file(self):
+        """Pack.bitmap is None when the pack has no .bitmap file."""
+        self.assertFalse(os.path.exists(self.pack._bitmap_path))
+        self.assertIsNone(self.pack.bitmap)
+
+    def test_reachability_with_only_some_packs_bitmapped(self):
+        """Bitmap reachability copes with packs that lack a bitmap."""
+        refs = {b"refs/heads/master": self.commit.id}
+        self.pack.ensure_bitmap(self.store, refs, commit_interval=1)
+
+        child = Commit()
+        child.tree = self.tree.id
+        child.parents = [self.commit.id]
+        child.author = child.committer = b"Test <test@example.com>"
+        child.author_time = child.commit_time = 1234567891
+        child.author_timezone = child.commit_timezone = 0
+        child.message = b"Child commit"
+        self.store.add_object(child)
+        self.store.pack_loose_objects()
+        self.assertEqual(
+            [False, True],
+            sorted(os.path.exists(p._bitmap_path) for p in self.store.packs),
+        )
+
+        provider = self.store.get_reachability_provider()
+        self.assertIsInstance(provider, BitmapReachability)
+        self.assertEqual(
+            {child.id},
+            provider.get_reachable_commits(
+                [child.id], exclude=[self.commit.id], shallow=None
+            ),
+        )
+
     def test_bitmap_with_matching_pack_checksum_loads(self):
         """Pack.bitmap loads a bitmap whose checksum matches the pack."""
         refs = {b"refs/heads/master": self.commit.id}

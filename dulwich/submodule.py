@@ -69,6 +69,8 @@ def ensure_submodule_placeholder(
     - The submodule directory
     - A .git file pointing to the submodule's git directory
 
+    An existing directory that is not empty is left alone.
+
     Args:
       repo: Parent repository
       submodule_path: Path to the submodule relative to repo root
@@ -97,18 +99,21 @@ def ensure_submodule_placeholder(
     if st is not None and stat.S_ISLNK(st.st_mode):
         raise InvalidPathError(submodule_path)
 
-    # Create submodule directory if it doesn't exist
     if st is None:
         os.makedirs(full_path)
+    elif os.listdir(full_path):
+        # Either the placeholder is already there, or the directory has
+        # other content. On NTFS the first ``.git``-like entry created in a
+        # directory claims the ``GIT~1`` short name, the only alias that
+        # tree paths are checked for, so ``.git`` must not be added later.
+        return
 
-    # Create .git file pointing to the submodule's git directory
+    # Submodule git directories are typically stored in .git/modules/<name>
+    # The relative path from the submodule to the parent's .git directory
+    # depends on the submodule's depth
+    depth = submodule_path.count(b"/") + 1
+    relative_git_dir = b"../" * depth + b".git/modules/" + submodule_path
+
     git_file_path = os.path.join(full_path, b".git")
-    if not os.path.exists(git_file_path):
-        # Submodule git directories are typically stored in .git/modules/<name>
-        # The relative path from the submodule to the parent's .git directory
-        # depends on the submodule's depth
-        depth = submodule_path.count(b"/") + 1
-        relative_git_dir = b"../" * depth + b".git/modules/" + submodule_path
-
-        with open(git_file_path, "wb") as f:
-            f.write(b"gitdir: " + relative_git_dir + b"\n")
+    with open(git_file_path, "wb") as f:
+        f.write(b"gitdir: " + relative_git_dir + b"\n")

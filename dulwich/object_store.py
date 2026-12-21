@@ -1110,9 +1110,6 @@ class PackBasedObjectStore(PackCapableObjectStore, PackedObjectContainer):
                 try:
                     if pack.bitmap is not None:
                         return BitmapReachability(self)
-                except FileNotFoundError:
-                    # Bitmap file doesn't exist for this pack
-                    continue
                 except PackFileDisappeared as exc:
                     # The pack vanished between the scan and the bitmap probe.
                     self._evict_pack(exc.obj)
@@ -1442,7 +1439,9 @@ class PackBasedObjectStore(PackCapableObjectStore, PackedObjectContainer):
         old_packs = {p.name(): p for p in self.packs}
         for name, pack in old_packs.items():
             objects.update(
-                (obj, None) for obj in pack.iterobjects() if obj.id not in exclude
+                (obj, None)
+                for obj in pack.iterobjects()
+                if obj.get_id(self.object_format) not in exclude
             )
 
         # Only create a new pack if there are objects to pack

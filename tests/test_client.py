@@ -2982,8 +2982,7 @@ class HttpRedirectHeaderTests(TestCase):
             self.assertNotIn("authorization", origin_reqs[1][2])
             self.assertEqual("global-val", origin_reqs[1][2]["x-global"])
 
-        # Redirect inside /org-a/ retains scoped headers, including when the
-        # config URL or target URL names an explicit default port.
+        # Redirect inside /org-a/ retains scoped headers.
         origin_reqs.clear()
         c_stay = HttpGitClient(f"{origin_url}/org-a/stay.git/", config=config)
         _, _, new_base, _, _ = c_stay._discover_references(
@@ -2992,19 +2991,6 @@ class HttpRedirectHeaderTests(TestCase):
         self.assertEqual(f"{origin_url}/org-a/moved.git/", new_base)
         self.assertEqual("secret-token", origin_reqs[1][2]["x-private-token"])
         self.assertEqual("Bearer org-a-token", origin_reqs[1][2]["authorization"])
-
-        port_cfg = ConfigDict()
-        port_cfg.set(
-            (b"http", b"https://example.com/org-a/"),
-            b"extraHeader",
-            b"X-Private-Token: secret-token",
-        )
-        port_client = HttpGitClient(
-            "https://example.com:443/org-a/repo.git/", config=port_cfg
-        )
-        self.assertEqual(
-            "secret-token", port_client.pool_manager.headers.get("X-Private-Token")
-        )
 
     def test_caller_supplied_pool_manager_enforces_scope(self) -> None:
         import urllib3

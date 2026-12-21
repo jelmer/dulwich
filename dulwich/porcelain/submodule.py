@@ -169,6 +169,37 @@ def submodule_list(repo: "RepoPath | None" = None) -> Iterator[tuple[str, str]]:
             yield path.decode(DEFAULT_ENCODING), sha.decode(DEFAULT_ENCODING)
 
 
+def _check_submodule_worktree_empty(submodule_path: str) -> None:
+    """Refuse to populate a submodule directory that already has content.
+
+    On NTFS the first ``.git``-like entry created in a directory claims the
+    ``GIT~1`` short name, which is the only alias of ``.git`` that tree paths
+    are checked for. If another entry got there first, ``.git`` would end up
+    as ``GIT~2`` and a tree entry of that name could overwrite it.
+
+    A lone ``.git`` file, as left by a checkout of the gitlink, is fine.
+
+    Args:
+      submodule_path: Filesystem path to the submodule work tree.
+
+    Raises:
+      Error: If the directory contains anything but a ``.git`` file.
+    """
+    from . import Error
+
+    try:
+        entries = os.listdir(submodule_path)
+    except FileNotFoundError:
+        return
+    if not entries:
+        return
+    if entries == [".git"]:
+        st = os.lstat(os.path.join(submodule_path, ".git"))
+        if stat.S_ISREG(st.st_mode):
+            return
+    raise Error(f"directory not empty: {submodule_path!r}")
+
+
 def submodule_update(
     repo: str | os.PathLike[str] | Repo,
     paths: Sequence[str | bytes | os.PathLike[str]] | None = None,
@@ -273,6 +304,8 @@ def submodule_update(
 
             # Clone or fetch the submodule
             if not os.path.exists(submodule_git_dir):
+                _check_submodule_worktree_empty(submodule_path)
+
                 # Clone the submodule as bare repository
                 os.makedirs(os.path.dirname(submodule_git_dir), exist_ok=True)
 
@@ -280,13 +313,17 @@ def submodule_update(
                 sub_repo = clone(url, submodule_git_dir, bare=True, checkout=False)
                 sub_repo.close()
 
-                # Create the submodule directory if it doesn't exist
-                if not os.path.exists(submodule_path):
-                    os.makedirs(submodule_path)
+                os.makedirs(submodule_path, exist_ok=True)
 
-                # Create .git file in the submodule directory
+                # Create .git file in the submodule directory. Recreate a
+                # placeholder rather than rewriting it, so that it is the
+                # first entry in the directory.
                 relative_git_dir = os.path.relpath(submodule_git_dir, submodule_path)
                 git_file_path = os.path.join(submodule_path, ".git")
+                try:
+                    os.unlink(git_file_path)
+                except FileNotFoundError:
+                    pass
                 with open(git_file_path, "w") as f:
                     f.write(f"gitdir: {relative_git_dir}\n")
 

@@ -263,6 +263,13 @@ async def service_request(
     Returns: Response with service result
     """
     service = request.match_info["service"]
+    # Require the exact Git smart HTTP request Content-Type, matching
+    # ``git http-backend`` and ``dulwich.web.handle_service_request``. The
+    # value is not a CORS-safe MIME type, so browsers must preflight
+    # cross-origin POSTs.
+    expected_content_type = f"application/x-{service}-request"
+    if request.headers.get("Content-Type") != expected_content_type:
+        raise web.HTTPForbidden(text="Invalid Content-Type")
     if handlers is None:
         handlers = dict(DEFAULT_HANDLERS)
     logger.info("Handling service request for %s", service)
@@ -383,6 +390,13 @@ def main(argv: list[str] | None = None) -> None:
 
     log_utils.default_logging_config()
     app = create_repo_app(Repo(args.gitdir))
+    logger.warning(
+        "This standalone aiohttp server is intended for debugging only. "
+        "For production use, deploy the aiohttp application returned by "
+        "create_repo_app() behind a reverse proxy such as nginx. "
+        "Keep aiohttp's automatic request decompression enabled to handle "
+        "gzip-encoded request bodies from Git clients."
+    )
     logger.info(
         "Listening for HTTP connections on %s:%d",
         args.listen_address,

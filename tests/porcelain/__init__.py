@@ -46,6 +46,7 @@ from dulwich import porcelain
 from dulwich.am import AmConflict
 from dulwich.client import SendPackResult, TransportNotAllowed
 from dulwich.commit_graph import read_commit_graph
+from dulwich.config import ConfigFile
 from dulwich.diff_tree import TreeChange, tree_changes
 from dulwich.errors import CommitError, NoIndexPresent, WorkingTreeModifiedError
 from dulwich.index import (
@@ -6550,11 +6551,12 @@ class SubmoduleTests(PorcelainTestCase):
         attacker.refs[b"refs/heads/master"] = commit.id
         attacker.refs.set_symbolic_ref(b"HEAD", b"refs/heads/master")
 
-        gitmodules = (
-            b'[submodule "evil"]\n'
-            b"\tpath = " + submodule_path + b"\n"
-            b"\turl = " + attacker_path.encode() + b"\n"
-        )
+        gitmodules_config = ConfigFile()
+        gitmodules_config.set((b"submodule", b"evil"), b"path", submodule_path)
+        gitmodules_config.set((b"submodule", b"evil"), b"url", attacker_path.encode())
+        gitmodules_f = BytesIO()
+        gitmodules_config.write_to_file(gitmodules_f)
+        gitmodules = gitmodules_f.getvalue()
         # A real clone checks .gitmodules out into the work tree; write it
         # directly so submodule_update can read it without a full checkout.
         with open(os.path.join(self.repo.path, ".gitmodules"), "wb") as f:
@@ -6632,6 +6634,53 @@ class SubmoduleTests(PorcelainTestCase):
             init=True,
         )
         self.assertEqual([], os.listdir(outside))
+
+    def test_update_rejects_nonempty_directory(self) -> None:
+        # A .git file added after other entries would not get the GIT~1
+        # short name on NTFS, and could then be overwritten through GIT~2.
+        self._build_malicious_submodule_repo(b"sub")
+        allow_file_transport(self.repo)
+        sub = os.path.join(self.repo.path, "sub")
+        os.mkdir(sub)
+        with open(os.path.join(sub, "g i t"), "wb") as f:
+            f.write(b"x")
+        self.assertRaises(
+            porcelain.Error,
+            porcelain.submodule_update,
+            self.repo,
+            init=True,
+        )
+        self.assertEqual(["g i t"], os.listdir(sub))
+        self.assertFalse(
+            os.path.exists(os.path.join(self.repo.controldir(), "modules", "sub"))
+        )
+
+    def test_update_rejects_dotgit_directory(self) -> None:
+        self._build_malicious_submodule_repo(b"sub")
+        allow_file_transport(self.repo)
+        sub = os.path.join(self.repo.path, "sub")
+        os.makedirs(os.path.join(sub, ".git"))
+        self.assertRaises(
+            porcelain.Error,
+            porcelain.submodule_update,
+            self.repo,
+            init=True,
+        )
+        self.assertEqual([".git"], os.listdir(sub))
+
+    def test_update_replaces_placeholder(self) -> None:
+        self._build_malicious_submodule_repo(b"sub")
+        allow_file_transport(self.repo)
+        sub = os.path.join(self.repo.path, "sub")
+        os.mkdir(sub)
+        with open(os.path.join(sub, ".git"), "wb") as f:
+            f.write(b"gitdir: elsewhere\n")
+        porcelain.submodule_update(self.repo, init=True)
+        self.assertEqual([".git", "post-checkout"], sorted(os.listdir(sub)))
+        with open(os.path.join(sub, ".git")) as f:
+            self.assertEqual(
+                f"gitdir: {os.path.join('..', '.git', 'modules', 'sub')}\n", f.read()
+            )
 
     def test_check_submodule_path(self) -> None:
         # .git and .. components are rejected on every platform.

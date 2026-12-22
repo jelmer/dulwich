@@ -33,6 +33,7 @@ from unittest import skipUnless
 
 from dulwich.client import HttpGitClient
 from dulwich.porcelain import clone
+from dulwich.protocol import strip_peeled_refs
 from dulwich.repo import Repo
 from tests.compat.utils import (
     CompatTestCase,
@@ -302,7 +303,7 @@ class DumbHTTPClientNoPackTests(CompatTestCase):
             )
 
             # Update refs
-            for ref, sha in result.refs.items():
+            for ref, sha in strip_peeled_refs(result.refs).items():
                 dest_repo.refs[ref] = sha
 
             # Check that the tag exists

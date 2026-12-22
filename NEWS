@@ -2,6 +2,10 @@
 
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
+ * Return peeled tags from ``fetch_pack`` over HTTP and over protocol v2,
+   as ``get_refs`` and the protocol v1 clients already did.
+   (Jelmer Vernooĳ)
+
  * SECURITY: Refuse to populate a submodule in a directory that already
    has content. On NTFS with 8.3 short names, a crafted tree could make
    the submodule's ``.git`` file reachable as ``GIT~2`` and overwrite it.

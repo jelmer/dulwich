@@ -760,7 +760,7 @@ class _WantsChecker:
     """Check whether a growing set of haves satisfies all wants.
 
     The history walk is resumed rather than restarted when haves are added, so
-    each want's history is walked at most once.
+    the history of each want is walked at most once.
     """
 
     def __init__(self, store: ObjectContainer, wants: Iterable[ObjectID]) -> None:

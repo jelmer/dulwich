@@ -477,9 +477,7 @@ class _GitFile(IO[bytes]):
     def read(self, size: int = -1) -> bytes:
         return self._file.read(size)
 
-    # TODO: Remove type: ignore when Python 3.11 support is dropped (Oct 2027)
-    # Buffer is a union before Python 3.12, which is narrower than IO[bytes] accepts
-    def write(self, data: Buffer, /) -> int:  # type: ignore[override,unused-ignore]
+    def write(self, data: Buffer, /) -> int:
         return self._file.write(data)
 
     def readline(self, size: int = -1) -> bytes:
@@ -488,9 +486,7 @@ class _GitFile(IO[bytes]):
     def readlines(self, hint: int = -1) -> list[bytes]:
         return self._file.readlines(hint)
 
-    # TODO: Remove type: ignore when Python 3.11 support is dropped (Oct 2027)
-    # Buffer is a union before Python 3.12, which is narrower than IO[bytes] accepts
-    def writelines(self, lines: Iterable[Buffer], /) -> None:  # type: ignore[override,unused-ignore]
+    def writelines(self, lines: Iterable[Buffer], /) -> None:
         return self._file.writelines(lines)
 
     def seek(self, offset: int, whence: int = 0) -> int:

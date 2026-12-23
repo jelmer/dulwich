@@ -162,7 +162,7 @@ if merge3 is not None:
         """
         result: list[bytes] = []
         had_conflicts = False
-        for group in m.merge_groups():  # type: ignore[no-untyped-call,unused-ignore]
+        for group in m.merge_groups():
             match group[0]:
                 case "unchanged" | "a" | "b" | "same":
                     result.extend(group[1])

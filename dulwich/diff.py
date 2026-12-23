@@ -647,7 +647,7 @@ class ColorizedDiffStream(BinaryIO):
         self.console = Console(file=self.text_wrapper, force_terminal=True)
         self.buffer = b""
 
-    def write(self, data: bytes | Buffer) -> int:  # type: ignore[override,unused-ignore]
+    def write(self, data: bytes | Buffer) -> int:
         """Write data to the stream, applying colorization.
 
         Args:
@@ -668,7 +668,7 @@ class ColorizedDiffStream(BinaryIO):
 
         return len(data)
 
-    def writelines(self, lines: Iterable[bytes | Buffer]) -> None:  # type: ignore[override,unused-ignore]
+    def writelines(self, lines: Iterable[bytes | Buffer]) -> None:
         """Write a list of lines to the stream.
 
         Args:

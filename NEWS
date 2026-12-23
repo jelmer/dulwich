@@ -30,6 +30,11 @@
    repositories. Reported by F1Security Team HLML (@HLMLSAMDO).
    (Jelmer Vernooĳ)
 
+ * Fix ``.gitignore`` and ``.gitattributes`` patterns with several
+   separate ``*`` or ``**`` wildcards taking exponential time to match,
+   which could stall ``clone`` and ``status``. Reported by F1Security
+   Team HLML (@HLMLSAMDO). (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

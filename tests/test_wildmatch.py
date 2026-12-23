@@ -133,6 +133,31 @@ class TranslateTests(TestCase):
         regex = re.compile(rb"^" + translate(b"a/" + b"**/" * 25 + b"z") + rb"$")
         self.assertIsNone(regex.match(b"a/" + b"x/" * 40 + b"y"))
 
+    def test_separated_stars(self) -> None:
+        self.assertMatches(b"*a*b*c", b"xaxbxbxc")
+        self.assertMatches(b"*ab*ab", b"aabab")
+        self.assertMatches(b"*a?*a", b"aaa")
+        self.assertNotMatches(b"*ab*ab", b"abb")
+        self.assertNotMatches(b"*a*b", b"a/b")
+
+    def test_separated_stars_no_redos(self) -> None:
+        regex = re.compile(rb"^" + translate(b"*a" * 12 + b"*b") + rb"$")
+        self.assertIsNone(regex.match(b"a" * 100))
+
+    def test_separated_double_asterisks(self) -> None:
+        self.assertMatches(b"**/a/**/b/**/c", b"x/a/b/a/x/b/c")
+        self.assertMatches(b"x/**/a/b/**/a/c", b"x/a/a/b/a/c")
+        self.assertMatches(b"**/a*b*c/**/d", b"abc/x/axbxc/d")
+        self.assertMatches(b"**/a/**/b/**", b"a/x/b/c/d")
+        self.assertNotMatches(b"**/a/**/a/b", b"x/a/b")
+        self.assertNotMatches(b"x/**/a/**/b/**/", b"x/a/b/c")
+
+    def test_separated_double_asterisks_no_redos(self) -> None:
+        for prefix in (b"", b"x/"):
+            pattern = prefix + b"**/a/" * 12 + b"b"
+            regex = re.compile(rb"^" + translate(pattern) + rb"$")
+            self.assertIsNone(regex.match(prefix + b"a/" * 100))
+
     def test_bracket(self) -> None:
         self.assertMatches(b"a/[[:digit:]]", b"a/5")
         self.assertNotMatches(b"a/[[:digit:]]", b"a/x")

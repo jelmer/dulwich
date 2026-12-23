@@ -173,6 +173,18 @@ def translate_bracket_expression(pattern: bytes, i: int) -> tuple[int, bytes]:
     return i + 1, b"[" + body + b"]"
 
 
+def _commit_wildcards(regex: bytes, wildcard: bytes) -> bytes:
+    """Make all but the last occurrence of a wildcard keep its shortest match.
+
+    The next wildcard can consume whatever that leaves over, so retrying longer
+    matches is pointless, and exponential in the number of wildcards.
+    """
+    head, sep, tail = regex.rpartition(wildcard)
+    first, *middle = head.split(wildcard)
+    atomic = [b"(?>" + wildcard + b"?" + part + b")" for part in middle]
+    return first + b"".join(atomic) + sep + tail
+
+
 def _translate_segment(segment: bytes) -> bytes:
     """Translate a single path segment to regex, following Git rules exactly."""
     if segment == b"*":
@@ -206,7 +218,7 @@ def _translate_segment(segment: bytes) -> bytes:
                 res += bracket
             case _:
                 res += re.escape(c)
-    return res
+    return _commit_wildcards(res, b"[^/]*")
 
 
 def _split_segments(pat: bytes) -> list[bytes]:
@@ -305,7 +317,7 @@ def _translate(pat: bytes) -> bytes:
             res += _translate_segment(segment)
 
         i += 1
-    return res
+    return _commit_wildcards(res, b"(?:[^/]+/)*")
 
 
 def translate(pattern: bytes) -> bytes:

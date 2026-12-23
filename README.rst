@@ -114,5 +114,5 @@ file and `list of open issues <https://github.com/dulwich/dulwich/issues>`_.
 Supported versions of Python
 ----------------------------
 
-At the moment, Dulwich supports (and is tested on) CPython 3.10 and later and
+At the moment, Dulwich supports (and is tested on) CPython 3.11 and later and
 Pypy.

@@ -47,7 +47,7 @@ import os
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MaintenanceSchedule(str, Enum):
+class MaintenanceSchedule(StrEnum):
     """Maintenance schedule types."""
 
     HOURLY = "hourly"

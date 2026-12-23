@@ -207,6 +207,7 @@ from types import TracebackType
 from typing import (
     BinaryIO,
     ClassVar,
+    Self,
     TextIO,
 )
 
@@ -239,11 +240,6 @@ from .pack import Pack
 from .patch import DiffAlgorithmNotAvailable
 from .repo import Repo
 from .stripspace import stripspace
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
 

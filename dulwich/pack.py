@@ -144,6 +144,7 @@ from typing import (
     BinaryIO,
     Generic,
     Protocol,
+    Self,
     TypeVar,
 )
 
@@ -154,11 +155,6 @@ else:
         from sha1dc import sha1
     except ImportError:
         from hashlib import sha1
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 import mmap
 

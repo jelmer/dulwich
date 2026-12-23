@@ -81,7 +81,6 @@ import os
 import posixpath
 import re
 import stat
-import sys
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from io import BufferedIOBase, BytesIO
@@ -89,6 +88,7 @@ from typing import (
     IO,
     TYPE_CHECKING,
     NamedTuple,
+    Self,
     TypeVar,
 )
 
@@ -99,11 +99,6 @@ else:
         from sha1dc import sha1
     except ImportError:
         from hashlib import sha1
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 from typing import NewType, TypeGuard
 

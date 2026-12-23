@@ -64,14 +64,13 @@ import os
 import random
 import shutil
 import struct
-import sys
 import time
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from io import BytesIO
 from types import TracebackType
-from typing import BinaryIO
+from typing import BinaryIO, Self
 
 from dulwich.object_format import SHA1
 from dulwich.objects import ObjectID
@@ -80,11 +79,6 @@ from dulwich.refs import (
     Ref,
     RefsContainer,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 
 def decode_varint_from_stream(stream: BinaryIO) -> int | None:

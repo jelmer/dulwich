@@ -107,22 +107,16 @@ __all__ = [
 ]
 
 import logging
-import sys
 import types
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from io import BytesIO
 from os import SEEK_END
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import dulwich
 
 from .errors import GitProtocolError, HangupException
 from .objects import ObjectID, Tag
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
 

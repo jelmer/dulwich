@@ -37,7 +37,7 @@ from dulwich.errors import (
 )
 from dulwich.object_filters import BlobNoneFilter
 from dulwich.object_store import MemoryObjectStore, find_shallow
-from dulwich.objects import Tree
+from dulwich.objects import Blob, Tree
 from dulwich.pack import write_pack_objects
 from dulwich.protocol import ZERO_SHA, format_capability_line
 from dulwich.repo import MemoryRepo, Repo
@@ -673,10 +673,55 @@ class ProtocolGraphWalkerTestCase(TestCase):
         # trivial case: wants == haves
         self.assertTrue(self._walker.all_wants_satisfied([FOUR, FIVE]))
         # cases that require walking the commit tree
+        self._walker.set_wants([FOUR, FIVE])
         self.assertTrue(self._walker.all_wants_satisfied([ONE]))
+        self._walker.set_wants([FOUR, FIVE])
         self.assertFalse(self._walker.all_wants_satisfied([TWO]))
+        self.assertTrue(self._walker.all_wants_satisfied([THREE]))
+        self._walker.set_wants([FOUR, FIVE])
         self.assertFalse(self._walker.all_wants_satisfied([THREE]))
-        self.assertTrue(self._walker.all_wants_satisfied([TWO, THREE]))
+        self.assertTrue(self._walker.all_wants_satisfied([TWO]))
+
+    def test_all_wants_satisfied_old_want(self) -> None:
+        # The want is older than both its parent and the have.
+        self._repo.object_store.add_object(
+            make_commit(id=SIX, parents=[FIVE], commit_time=1)
+        )
+        self._walker.set_wants([SIX])
+        self.assertTrue(self._walker.all_wants_satisfied([FIVE]))
+
+    def test_all_wants_satisfied_non_commit_have(self) -> None:
+        blob = Blob.from_string(b"blob")
+        self._repo.object_store.add_object(blob)
+        self._walker.set_wants([FOUR])
+        self.assertFalse(self._walker.all_wants_satisfied([blob.id]))
+        self.assertTrue(self._walker.all_wants_satisfied([TWO]))
+
+    def test_all_wants_satisfied_resumes_walk(self) -> None:
+        looked_up = []
+
+        class CountingStore(MemoryObjectStore):
+            def __getitem__(self, sha):
+                looked_up.append(sha)
+                return super().__getitem__(sha)
+
+        commits = [make_commit(parents=[], commit_time=1)]
+        for i in range(2, 51):
+            commits.append(make_commit(parents=[commits[-1].id], commit_time=i))
+        side = [
+            make_commit(parents=[commits[0].id], commit_time=1, message=b"%d" % i)
+            for i in range(20)
+        ]
+        store = CountingStore()
+        store.add_objects([(c, None) for c in commits + side])
+        self._walker.store = store
+        self._walker.set_wants([commits[-1].id])
+        looked_up.clear()
+        for have in side:
+            self.assertFalse(self._walker.all_wants_satisfied([have.id]))
+            self.assertFalse(self._walker.all_wants_satisfied([have.id]))
+            self.assertFalse(self._walker.all_wants_satisfied([]))
+        self.assertEqual(len(commits) + len(side), len(looked_up))
 
     def test_split_proto_line(self) -> None:
         allowed = (b"want", b"done", None)

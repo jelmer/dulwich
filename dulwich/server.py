@@ -67,13 +67,14 @@ __all__ = [
     "update_server_info",
 ]
 
+import heapq
+import math
 import os
 import socket
 import socketserver
 import sys
 import time
 import zlib
-from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from functools import partial
@@ -755,63 +756,62 @@ def _split_proto_line(
     raise GitProtocolError(f"Received invalid line from client: {line!r}")
 
 
-def _want_satisfied(
-    store: ObjectContainer, haves: set[ObjectID], want: ObjectID, earliest: int
-) -> bool:
-    """Check if a specific want is satisfied by a set of haves.
+class _WantsChecker:
+    """Check whether a growing set of haves satisfies all wants.
 
-    Args:
-      store: Object store to retrieve objects from
-      haves: Set of commit IDs the client has
-      want: Commit ID the client wants
-      earliest: Earliest commit time to consider
-    Returns: True if the want is satisfied by the haves
+    The history walk is resumed rather than restarted when haves are added, so
+    the history of each want is walked at most once.
     """
-    o = store[want]
-    pending = deque([o])
-    known = {want}
-    while pending:
-        commit = pending.popleft()
-        if commit.id in haves:
-            return True
-        if not isinstance(commit, Commit):
-            # non-commit wants are assumed to be satisfied
-            continue
-        for parent in commit.parents:
-            if parent in known:
-                continue
-            known.add(parent)
-            parent_obj = store[parent]
-            assert isinstance(parent_obj, Commit)
-            # TODO: handle parents with later commit times than children
-            if parent_obj.commit_time >= earliest:
-                pending.append(parent_obj)
-    return False
 
+    def __init__(self, store: ObjectContainer, wants: Iterable[ObjectID]) -> None:
+        self._store = store
+        self._wants = list(set(wants))
+        self._haves: set[ObjectID] = set()
+        self._earliest = math.inf
+        # State of the walk from the last want: the commits found so far, and
+        # a heap of those whose parents have yet to be visited, newest first.
+        self._known: set[ObjectID] = set()
+        self._pending: list[tuple[int, ObjectID, list[ObjectID]]] = []
 
-def _all_wants_satisfied(
-    store: ObjectContainer, haves: AbstractSet[ObjectID], wants: set[ObjectID]
-) -> bool:
-    """Check whether all the current wants are satisfied by a set of haves.
+    def add_haves(self, haves: Iterable[ObjectID]) -> bool:
+        """Add haves, and return whether all wants are now satisfied."""
+        new = set(haves) - self._haves
+        self._haves |= new
+        for have in new:
+            obj = self._store[have]
+            if isinstance(obj, Commit):
+                self._earliest = min(self._earliest, obj.commit_time)
+        while self._wants:
+            if not self._known:
+                self._add_known(self._wants[-1])
+                new = self._haves
+            if self._known.isdisjoint(new) and not self._walk():
+                return False
+            self._wants.pop()
+            self._known = set()
+            self._pending = []
+        return True
 
-    Args:
-      store: Object store to retrieve objects from
-      haves: A set of commits we know the client has.
-      wants: A set of commits the client wants
-    Note: Wants are specified with set_wants rather than passed in since
-        in the current interface they are determined outside this class.
-    """
-    haves = set(haves)
-    if haves:
-        have_objs = [store[h] for h in haves]
-        earliest = min([h.commit_time for h in have_objs if isinstance(h, Commit)])
-    else:
-        earliest = 0
-    for want in wants:
-        if not _want_satisfied(store, haves, want, earliest):
-            return False
+    def _add_known(self, sha: ObjectID) -> None:
+        self._known.add(sha)
+        obj = self._store[sha]
+        if isinstance(obj, Commit):
+            heapq.heappush(self._pending, (-obj.commit_time, sha, obj.parents))
 
-    return True
+    def _walk(self) -> bool:
+        """Continue the current walk until it reaches a have."""
+        # TODO: handle parents with later commit times than children
+        # The want itself is visited however old it is.
+        while self._pending and (
+            len(self._known) == 1 or -self._pending[0][0] >= self._earliest
+        ):
+            _, _, parents = heapq.heappop(self._pending)
+            for parent in parents:
+                if parent not in self._known:
+                    self._add_known(parent)
+            if not self._haves.isdisjoint(parents):
+                return True
+        return False
 
 
 class AckGraphWalkerImpl:
@@ -874,7 +874,7 @@ class _ProtocolGraphWalker:
         self.proto = handler.proto
         self.stateless_rpc = handler.stateless_rpc
         self.advertise_refs = handler.advertise_refs
-        self._wants: list[ObjectID] = []
+        self._wants_checker = _WantsChecker(object_store, [])
         self.shallow: set[ObjectID] = set()
         self.client_shallow: set[ObjectID] = set()
         self.unshallow: set[ObjectID] = set()
@@ -1127,17 +1127,18 @@ class _ProtocolGraphWalker:
         Args:
           wants: List of wanted object SHAs
         """
-        self._wants = wants
+        self._wants_checker = _WantsChecker(self.store, wants)
 
-    def all_wants_satisfied(self, haves: AbstractSet[ObjectID]) -> bool:
-        """Check whether all the current wants are satisfied by a set of haves.
+    def all_wants_satisfied(self, new_haves: Iterable[ObjectID]) -> bool:
+        """Check whether all the current wants are satisfied by the haves so far.
 
         Args:
-          haves: A set of commits we know the client has.
+          new_haves: Commits we know the client has, in addition to those
+            passed in earlier calls since set_wants.
         Note: Wants are specified with set_wants rather than passed in since
             in the current interface they are determined outside this class.
         """
-        return _all_wants_satisfied(self.store, haves, set(self._wants))
+        return self._wants_checker.add_haves(new_haves)
 
     def set_ack_type(self, ack_type: int) -> None:
         """Set the acknowledgment type for the graph walker.
@@ -1248,7 +1249,7 @@ class MultiAckGraphWalkerImpl(AckGraphWalkerImpl):
         self._common.append(have_ref)
         if not self._found_base:
             self.walker.send_ack(have_ref, b"continue")
-            if self.walker.all_wants_satisfied(set(self._common)):
+            if self.walker.all_wants_satisfied([have_ref]):
                 self._found_base = True
         # else we blind ack within next
 
@@ -1322,6 +1323,7 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
         """
         self.walker = walker
         self._common: list[ObjectID] = []
+        self._new_common: list[ObjectID] = []
         self._ready_sent = False
 
     def ack(self, have_ref: ObjectID) -> None:
@@ -1332,6 +1334,7 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
         """
         # Should only be called iff have_ref is common
         self._common.append(have_ref)
+        self._new_common.append(have_ref)
         self.walker.send_ack(have_ref, b"common")
 
     def next(self) -> ObjectID | None:
@@ -1343,9 +1346,10 @@ class MultiAckDetailedGraphWalkerImpl(AckGraphWalkerImpl):
         while True:
             command, sha = self.walker.read_proto_line(_GRAPH_WALKER_COMMANDS)
             if command is None:
-                if self._common and self.walker.all_wants_satisfied(set(self._common)):
+                if self._common and self.walker.all_wants_satisfied(self._new_common):
                     self.walker.send_ack(self._common[-1], b"ready")
                     self._ready_sent = True
+                self._new_common = []
                 self.walker.send_nak()
                 if self.walker.stateless_rpc:
                     # The HTTP version of this request a flush-pkt always

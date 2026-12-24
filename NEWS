@@ -23,6 +23,11 @@
    reading many refs quadratic in the number of packed refs.
    (Jelmer Vernooĳ, #2627)
 
+ * Fix the server walking the history again for every ``have`` line or
+   flush during a fetch, which made negotiation slow on large
+   repositories. Reported by F1Security Team HLML (@HLMLSAMDO).
+   (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

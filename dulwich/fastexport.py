@@ -107,7 +107,7 @@ class GitFastExporter:
         """
         marker = self._allocate_marker()
         self.markers[marker] = blob.id
-        return (commands.BlobCommand(marker, blob.data), marker)  # type: ignore[no-untyped-call,unused-ignore]
+        return (commands.BlobCommand(marker, blob.data), marker)
 
     def emit_blob(self, blob: Blob) -> bytes:
         """Emit a blob to the output stream.
@@ -132,7 +132,7 @@ class GitFastExporter:
         ) in self.store.tree_changes(base_tree, new_tree):
             if new_path is None:
                 if old_path is not None:
-                    yield commands.FileDeleteCommand(old_path)  # type: ignore[no-untyped-call,unused-ignore]
+                    yield commands.FileDeleteCommand(old_path)
                 continue
             marker = b""
             if new_mode is not None and not stat.S_ISDIR(new_mode):
@@ -141,11 +141,11 @@ class GitFastExporter:
                     if isinstance(blob, Blob):
                         marker = self.emit_blob(blob)
             if old_path != new_path and old_path is not None:
-                yield commands.FileRenameCommand(old_path, new_path)  # type: ignore[no-untyped-call,unused-ignore]
+                yield commands.FileRenameCommand(old_path, new_path)
             if old_mode != new_mode or old_hexsha != new_hexsha:
                 prefixed_marker = b":" + marker
                 assert new_mode is not None
-                yield commands.FileModifyCommand(  # type: ignore[no-untyped-call,unused-ignore]
+                yield commands.FileModifyCommand(
                     new_path, new_mode, prefixed_marker, None
                 )
 
@@ -217,7 +217,7 @@ class GitImportProcessor(processor.ImportProcessor):  # type: ignore[misc,unused
           verbose: Whether to enable verbose output
           outf: Output file for verbose messages
         """
-        processor.ImportProcessor.__init__(self, params, verbose)  # type: ignore[no-untyped-call,unused-ignore]
+        processor.ImportProcessor.__init__(self, params, verbose)
         self.repo = repo
         self.last_commit = ZERO_SHA
         self.markers: dict[bytes, ObjectID] = {}
@@ -245,8 +245,8 @@ class GitImportProcessor(processor.ImportProcessor):  # type: ignore[misc,unused
         Returns:
           Dictionary of markers to object IDs
         """
-        p = parser.ImportParser(stream)  # type: ignore[no-untyped-call,unused-ignore]
-        self.process(p.iter_commands)  # type: ignore[no-untyped-call,unused-ignore]
+        p = parser.ImportParser(stream)
+        self.process(p.iter_commands)
         return self.markers
 
     def blob_handler(self, cmd: commands.BlobCommand) -> None:
@@ -293,7 +293,7 @@ class GitImportProcessor(processor.ImportProcessor):  # type: ignore[misc,unused
         if cmd.from_:
             cmd.from_ = self.lookup_object(cmd.from_)
             self._reset_base(cmd.from_)
-        for filecmd in cmd.iter_files():  # type: ignore[no-untyped-call,unused-ignore]
+        for filecmd in cmd.iter_files():
             match filecmd.name:
                 case b"filemodify":
                     assert isinstance(filecmd, commands.FileModifyCommand)
@@ -388,4 +388,4 @@ class GitImportProcessor(processor.ImportProcessor):  # type: ignore[misc,unused
             if isinstance(cmd.feature_name, bytes)
             else cmd.feature_name
         )
-        raise fastimport_errors.UnknownFeature(feature_name)  # type: ignore[no-untyped-call,unused-ignore]
+        raise fastimport_errors.UnknownFeature(feature_name)

@@ -70,13 +70,9 @@ from typing import (
     Any,
     BinaryIO,
     NewType,
+    Self,
     overload,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 if TYPE_CHECKING:
     from .config import ConfigFile

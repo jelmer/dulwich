@@ -42,14 +42,9 @@ import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from types import TracebackType
-from typing import IO, Any, BinaryIO, ClassVar, Literal, overload
+from typing import IO, Any, BinaryIO, ClassVar, Literal, Self, overload
 
 from ._typing import Buffer
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 
 @dataclass(frozen=True)
@@ -482,9 +477,7 @@ class _GitFile(IO[bytes]):
     def read(self, size: int = -1) -> bytes:
         return self._file.read(size)
 
-    # TODO: Remove type: ignore when Python 3.10 support is dropped (Oct 2026)
-    # Python 3.10 has issues with IO[bytes] overload signatures
-    def write(self, data: Buffer, /) -> int:  # type: ignore[override,unused-ignore]
+    def write(self, data: Buffer, /) -> int:
         return self._file.write(data)
 
     def readline(self, size: int = -1) -> bytes:
@@ -493,9 +486,7 @@ class _GitFile(IO[bytes]):
     def readlines(self, hint: int = -1) -> list[bytes]:
         return self._file.readlines(hint)
 
-    # TODO: Remove type: ignore when Python 3.10 support is dropped (Oct 2026)
-    # Python 3.10 has issues with IO[bytes] overload signatures
-    def writelines(self, lines: Iterable[Buffer], /) -> None:  # type: ignore[override,unused-ignore]
+    def writelines(self, lines: Iterable[Buffer], /) -> None:
         return self._file.writelines(lines)
 
     def seek(self, offset: int, whence: int = 0) -> int:

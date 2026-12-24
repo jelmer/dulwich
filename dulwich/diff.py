@@ -57,9 +57,8 @@ import io
 import logging
 import os
 import stat
-import sys
 from collections.abc import Callable, Iterable, Sequence
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, Self
 
 if TYPE_CHECKING:
     from .config import Config
@@ -74,11 +73,6 @@ from .index import (
 from .objects import S_ISGITLINK, Blob, Commit, ObjectID
 from .patch import write_blob_diff, write_object_diff
 from .repo import Repo
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
 
@@ -653,7 +647,7 @@ class ColorizedDiffStream(BinaryIO):
         self.console = Console(file=self.text_wrapper, force_terminal=True)
         self.buffer = b""
 
-    def write(self, data: bytes | Buffer) -> int:  # type: ignore[override,unused-ignore]
+    def write(self, data: bytes | Buffer) -> int:
         """Write data to the stream, applying colorization.
 
         Args:
@@ -674,7 +668,7 @@ class ColorizedDiffStream(BinaryIO):
 
         return len(data)
 
-    def writelines(self, lines: Iterable[bytes | Buffer]) -> None:  # type: ignore[override,unused-ignore]
+    def writelines(self, lines: Iterable[bytes | Buffer]) -> None:
         """Write a list of lines to the stream.
 
         Args:

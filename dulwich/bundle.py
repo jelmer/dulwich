@@ -29,7 +29,6 @@ __all__ = [
     "write_bundle",
 ]
 
-import sys
 import types
 from collections.abc import Callable, Iterator, Sequence
 from io import BytesIO
@@ -37,14 +36,10 @@ from typing import (
     TYPE_CHECKING,
     BinaryIO,
     Protocol,
+    Self,
     cast,
     runtime_checkable,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 if TYPE_CHECKING:
     from .object_format import ObjectFormat

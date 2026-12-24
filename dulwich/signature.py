@@ -1022,7 +1022,7 @@ class SSHSigSignatureVendor(SignatureVerifier):
                     )
 
             # Convert to UTC timestamp
-            return int(dt.replace(tzinfo=datetime.timezone.utc).timestamp())
+            return int(dt.replace(tzinfo=datetime.UTC).timestamp())
         except ValueError as e:
             raise UntrustedSignature(
                 f"Failed to parse SSH timestamp {timestamp_str}: {e}"

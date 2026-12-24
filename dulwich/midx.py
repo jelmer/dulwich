@@ -355,12 +355,11 @@ class MultiPackIndex:
         (pack_id,) = struct.unpack(">L", self._contents[offset : offset + 4])
         (pack_offset,) = struct.unpack(">L", self._contents[offset + 4 : offset + 8])
 
-        # Check if this is a large offset (MSB set)
-        if pack_offset & 0x80000000:
-            # Look up in LOFF chunk
-            if CHUNK_LOFF not in self._chunks:
-                raise ValueError("Large offset found but no LOFF chunk")
-
+        # A set MSB only selects a LOFF lookup when the LOFF chunk exists.
+        # Git stores offsets directly in OOFF for any value below 2^32, so an
+        # offset between 2 GiB and 4 GiB has the bit set without a LOFF chunk;
+        # in that case the 32-bit value is the offset itself.
+        if pack_offset & 0x80000000 and CHUNK_LOFF in self._chunks:
             large_index = pack_offset & 0x7FFFFFFF
             large_offset_pos = self._loff_offset + large_index * 8
             (pack_offset,) = struct.unpack(

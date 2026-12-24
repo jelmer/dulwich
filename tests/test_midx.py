@@ -22,7 +22,9 @@
 """Tests for multi-pack-index (MIDX) functionality."""
 
 import os
+import struct
 import tempfile
+from hashlib import sha1
 from io import BytesIO
 from unittest import TestCase
 
@@ -297,6 +299,49 @@ class MIDXContainsTests(TestCase):
         # 40-byte hex sha is the wrong length for the binary interface
         self.assertRaises(ValueError, midx.object_offset, b"01" * 20)
         self.assertRaises(ValueError, midx.object_offset, b"\x01" * 10)
+
+
+class MIDXDirectOffsetTests(TestCase):
+    """Tests for reading OOFF offsets that are stored without a LOFF chunk."""
+
+    def _build_midx(self, oid, pack_id, offset):
+        """Build a MIDX with a single object and no LOFF chunk."""
+        pnam = b"pack-" + b"0" * 40 + b".idx\0"
+        pnam += b"\0" * (-len(pnam) % 4)
+        oidf = b"".join(struct.pack(">L", 0 if i < oid[0] else 1) for i in range(256))
+        ooff = struct.pack(">LL", pack_id, offset)
+        chunks = [
+            (b"PNAM", pnam),
+            (b"OIDF", oidf),
+            (b"OIDL", oid),
+            (b"OOFF", ooff),
+        ]
+        header = b"MIDX" + struct.pack(">BBBBL", 1, 1, len(chunks), 0, 1)
+        position = len(header) + 12 * (len(chunks) + 1)
+        table = b""
+        for chunk_id, data in chunks:
+            table += chunk_id + struct.pack(">Q", position)
+            position += len(data)
+        table += b"\0\0\0\0" + struct.pack(">Q", position)
+        body = header + table + b"".join(data for _, data in chunks)
+        body += sha1(body).digest()
+        return MultiPackIndex("multi-pack-index", contents=body)
+
+    def test_offset_between_2gib_and_4gib_without_loff(self):
+        """An offset >= 2 GiB but < 4 GiB is read directly from OOFF.
+
+        Git stores offsets below 2^32 directly in OOFF. Such a value has the
+        MSB set once it reaches 2 GiB, but it is only a LOFF index when a LOFF
+        chunk is present. Without one, the 32-bit value is the offset itself.
+        """
+        offset = 3 * 2**30
+        oid = b"\xab" * 20
+        midx = self._build_midx(oid, 0, offset)
+
+        self.assertEqual(
+            ("pack-" + "0" * 40 + ".idx", offset),
+            midx.object_offset(oid),
+        )
 
 
 class MIDXIterEntriesTests(TestCase):

@@ -4331,7 +4331,7 @@ def _apply_delta_py(
                 or cp_off + cp_size > src_size
                 or cp_size > remaining
             ):
-                break
+                raise ApplyDeltaError("copy op out of bounds")
             out.append(src_buf[cp_off : cp_off + cp_size])
             remaining -= cp_size
         elif cmd != 0:
@@ -4344,9 +4344,6 @@ def _apply_delta_py(
             remaining -= cmd
         else:
             raise ApplyDeltaError("Invalid opcode 0")
-
-    if index != delta_length:
-        raise ApplyDeltaError(f"delta not empty: {delta[index:]!r}")
 
     if dest_size != chunks_length(out):
         raise ApplyDeltaError("dest size incorrect")

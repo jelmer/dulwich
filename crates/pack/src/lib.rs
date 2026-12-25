@@ -221,16 +221,12 @@ fn apply_delta(py: Python, py_src_buf: Py<PyAny>, py_delta: Py<PyAny>) -> PyResu
                 || cp_size > dest_size
                 || outindex > dest_size - cp_size
             {
-                break;
+                return Err(ApplyDeltaError::new_err("copy op out of bounds"));
             }
 
             out.extend_from_slice(&src_buf[cp_off..cp_off + cp_size]);
             outindex += cp_size;
         } else if cmd != 0 {
-            if (cmd as usize) > dest_size {
-                break;
-            }
-
             // Raise ApplyDeltaError if there are more bytes to copy than space
             if outindex + cmd as usize > dest_size {
                 return Err(ApplyDeltaError::new_err("Not enough space to copy"));
@@ -245,10 +241,6 @@ fn apply_delta(py: Python, py_src_buf: Py<PyAny>, py_delta: Py<PyAny>) -> PyResu
         } else {
             return Err(ApplyDeltaError::new_err("Invalid opcode 0"));
         }
-    }
-
-    if index != delta_len {
-        return Err(ApplyDeltaError::new_err("delta not empty"));
     }
 
     if outindex != dest_size {

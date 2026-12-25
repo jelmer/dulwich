@@ -1,5 +1,9 @@
 1.2.23	UNRELEASED
 
+ * Allow archiving tree entries whose names contain ``:`` (such as
+   ``usb:btusb``), while continuing to reject ``.git``/``git~1`` NTFS
+   alternate-data-stream spellings. (#2597)
+
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
  * SECURITY: Refuse to populate a submodule in a directory that already

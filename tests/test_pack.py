@@ -340,7 +340,7 @@ class TestPackDeltas(TestCase):
 
     def _do_test_apply_delta_trailing_op(self, apply_delta_func):
         # The delta is complete before its last byte. The extra op does not
-        # fit in dest_size, so git rejects the delta.
+        # fit in dest_size.
         base = b"hello world"
         delta = b"\x0b\x05\x90\x05"
         self.assertEqual(b"hello", b"".join(apply_delta_func(base, delta)))

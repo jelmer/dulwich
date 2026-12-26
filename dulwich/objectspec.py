@@ -35,6 +35,7 @@ __all__ = [
     "to_bytes",
 ]
 
+import string
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -63,6 +64,20 @@ def to_bytes(text: str | bytes) -> bytes:
     return text
 
 
+_HEX_DIGITS = string.hexdigits.encode("ascii")
+
+
+def _is_short_object_id(ref: bytes, hex_length: int) -> bool:
+    """Return whether *ref* looks like an abbreviated object id.
+
+    Git accepts abbreviations of four or more hexadecimal characters,
+    up to one character short of a full object id.
+    """
+    if not 4 <= len(ref) < hex_length:
+        return False
+    return all(c in _HEX_DIGITS for c in ref)
+
+
 def _resolve_object(
     repo: "Repo", ref: Ref | ObjectID | RawObjectID | bytes
 ) -> "ShaFile":
@@ -73,6 +88,11 @@ def _resolve_object(
         try:
             return repo[parse_ref(repo, ref)]
         except KeyError:
+            if _is_short_object_id(ref, repo.object_store.object_format.hex_length):
+                try:
+                    return scan_for_short_id(repo.object_store, ref, ShaFile)
+                except KeyError:
+                    pass
             # Re-raise original KeyError for consistency
             raise KeyError(ref)
 

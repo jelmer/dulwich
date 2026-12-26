@@ -38,6 +38,10 @@
  * Fix ``apply_delta`` accepting a delta with an extra copy or insert
    op at the end that doesn't fit in the target. (Mehmet Akif Çoşkun)
 
+ * Fix refs disappearing from reftable repositories when an object id
+   contained the bytes ``00001c`` or started with ``001c``. A batch update
+   would then drop those refs permanently. (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

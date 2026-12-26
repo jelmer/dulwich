@@ -168,6 +168,9 @@ REFTABLE_VERSION = 1
 # Constants - extracted magic numbers
 EMBEDDED_FOOTER_MARKER = 0x1C  # 28 - version 2 header size
 HEADER_SIZE_V1 = 24
+BLOCK_HEADER_SIZE = 4
+# block_len of the first block also counts the file header
+FIRST_BLOCK_HEADER_SIZE = HEADER_SIZE_V1 + BLOCK_HEADER_SIZE
 DEFAULT_BLOCK_SIZE = 4096
 MAX_SYMREF_DEPTH = 5
 CRC_DATA_SIZE = 64
@@ -473,37 +476,42 @@ class RefBlock:
         return result.getvalue()
 
     @classmethod
-    def _find_ref_data_end(cls, data: bytes) -> int:
+    def _find_ref_data_end(cls, data: bytes, header_size: int) -> int:
         """Find where ref records end in the data.
 
-        Git embeds a footer at the end of ref blocks that contains offset
-        information. This footer is marked by a special pattern (0x00 0x00 0x1c)
-        where 0x1c (28) represents the version 2 header size.
+        A block ends with a table of 3-byte restart offsets, followed by a
+        2-byte count of the entries in that table.
 
         Args:
-            data: The raw block data to search
+            data: block_len bytes, starting after the block header
+            header_size: Number of bytes that block_len counts before data, so
+                also the number of bytes in data that lie beyond the block
 
         Returns:
-            The position where ref records end and footer begins
+            The position where ref records end and the restart table begins
         """
-        # Look for embedded footer marker pattern
-        marker_pattern = b"\x00\x00" + bytes([EMBEDDED_FOOTER_MARKER])
-        marker_pos = data.find(marker_pattern)
-        if marker_pos > 0:
-            return marker_pos
-
-        # Fallback: use most of the data, leaving room for footer
-        return max(0, len(data) - 50)
+        count_pos = len(data) - header_size - 2
+        if count_pos < 0:
+            raise ValueError("Ref block too short for its restart count")
+        restart_count = int.from_bytes(data[count_pos : count_pos + 2], "big")
+        ref_data_end = count_pos - 3 * restart_count
+        if ref_data_end < 0:
+            raise ValueError(f"Invalid restart count {restart_count} in ref block")
+        return ref_data_end
 
     @classmethod
-    def decode(cls, data: bytes, min_update_index: int = 0) -> "RefBlock":
+    def decode(
+        cls,
+        data: bytes,
+        min_update_index: int = 0,
+        header_size: int = FIRST_BLOCK_HEADER_SIZE,
+    ) -> "RefBlock":
         """Decode a ref block from bytes - simplified."""
         block = cls()
         if not data:
             return block
 
-        # Find where ref data ends (before embedded footer)
-        ref_data_end = cls._find_ref_data_end(data)
+        ref_data_end = cls._find_ref_data_end(data, header_size)
         record_data = data[:ref_data_end]
 
         stream = BytesIO(record_data)
@@ -770,36 +778,32 @@ class ReftableReader:
         self.max_update_index = struct.unpack(">Q", self.f.read(8))[0]
 
     def _read_blocks(self) -> None:
-        """Read all blocks from the reftable."""
-        while True:
-            # Read block type
-            block_type = self.f.read(1)
-            if not block_type:
-                break
-
-            # Read block length (3 bytes, big-endian network order)
-            length_bytes = self.f.read(3)
-            if len(length_bytes) < 3:
-                break
-            # Convert 3-byte big-endian to int
-            block_length = int.from_bytes(length_bytes, "big")
-
-            # Read block data
+        """Read all ref blocks, which precede any other blocks."""
+        # The first block includes the file header
+        block_start = 0
+        header_size = FIRST_BLOCK_HEADER_SIZE
+        # TODO: Handle other block types
+        while self.f.read(1) == BLOCK_TYPE_REF:
+            block_length = int.from_bytes(self.f.read(3), "big")
             block_data = self.f.read(block_length)
+            if not block_data or len(block_data) < block_length:
+                raise ValueError(f"Invalid ref block length {block_length}")
+            self._process_ref_block(block_data, header_size)
 
-            if block_type == BLOCK_TYPE_REF:
-                self._process_ref_block(block_data)
-            # TODO: Handle other block types
+            # Blocks are either adjacent or zero-padded to the block size
+            next_block = block_start + block_length
+            self.f.seek(next_block)
+            if self.f.read(1) == b"\x00":
+                next_block = max(next_block, block_start + self.block_size)
+            self.f.seek(next_block)
+            block_start = next_block
+            header_size = BLOCK_HEADER_SIZE
 
-            # Stop if we encounter footer header copy
-            if (
-                block_type == b"R" and block_length > MAX_REASONABLE_BLOCK_SIZE
-            ):  # Likely parsing footer as block
-                break
-
-    def _process_ref_block(self, data: bytes) -> None:
+    def _process_ref_block(self, data: bytes, header_size: int) -> None:
         """Process a reference block."""
-        block = RefBlock.decode(data, min_update_index=self.min_update_index)
+        block = RefBlock.decode(
+            data, min_update_index=self.min_update_index, header_size=header_size
+        )
         for ref in block.refs:
             # Store all refs including deletion records - deletion handling is done at container level
             self.refs[ref.refname] = (ref.value_type, ref.value)

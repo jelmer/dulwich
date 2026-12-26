@@ -38,6 +38,10 @@
  * Fix ``apply_delta`` accepting a delta with an extra copy or insert
    op at the end that doesn't fit in the target. (Mehmet Akif Çoşkun)
 
+ * Fix ``ValueError`` when looking up objects at pack offsets between
+   2 GiB and 4 GiB through a ``multi-pack-index`` that has no large
+   offset chunk. (Jelmer Vernooĳ, #2642)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

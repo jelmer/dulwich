@@ -355,12 +355,9 @@ class MultiPackIndex:
         (pack_id,) = struct.unpack(">L", self._contents[offset : offset + 4])
         (pack_offset,) = struct.unpack(">L", self._contents[offset + 4 : offset + 8])
 
-        # Check if this is a large offset (MSB set)
-        if pack_offset & 0x80000000:
-            # Look up in LOFF chunk
-            if CHUNK_LOFF not in self._chunks:
-                raise ValueError("Large offset found but no LOFF chunk")
-
+        # The MSB only marks an index into LOFF if that chunk exists. Without
+        # it, all offsets are below 2**32 and stored directly.
+        if pack_offset & 0x80000000 and CHUNK_LOFF in self._chunks:
             large_index = pack_offset & 0x7FFFFFFF
             large_offset_pos = self._loff_offset + large_index * 8
             (pack_offset,) = struct.unpack(

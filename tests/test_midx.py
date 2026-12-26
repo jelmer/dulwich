@@ -21,7 +21,9 @@
 
 """Tests for multi-pack-index (MIDX) functionality."""
 
+import hashlib
 import os
+import struct
 import tempfile
 from io import BytesIO
 from unittest import TestCase
@@ -32,6 +34,7 @@ from dulwich.midx import (
     write_midx,
     write_midx_file,
 )
+from dulwich.objects import RawObjectID
 
 
 class MIDXWriteTests(TestCase):
@@ -177,6 +180,20 @@ class MIDXWriteTests(TestCase):
         result = midx.object_offset(b"\x02" * 20)
         self.assertIsNotNone(result)
         self.assertEqual(large_offset, result[1])
+
+    def test_offset_over_2gib_without_loff(self):
+        """Offsets with the MSB set are plain offsets if there is no LOFF chunk."""
+        offset = 3 * 2**30
+        sha = RawObjectID(b"\x02" * 20)
+        f = BytesIO()
+        write_midx(f, [("pack-large.idx", [(sha, 0, 0)])])
+        contents = f.getvalue()
+        # The offset is the last field of OOFF, right before the checksum.
+        body = contents[:-24] + struct.pack(">L", offset)
+        midx = MultiPackIndex("test.midx", contents=body + hashlib.sha1(body).digest())
+        self.addCleanup(midx.close)
+
+        self.assertEqual(("pack-large.idx", offset), midx.object_offset(sha))
 
     def test_write_duplicate_objects_across_packs(self):
         """Objects present in multiple packs must only appear once in OIDL.

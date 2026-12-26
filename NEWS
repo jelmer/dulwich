@@ -38,6 +38,10 @@
  * Fix ``apply_delta`` accepting a delta with an extra copy or insert
    op at the end that doesn't fit in the target. (Mehmet Akif Çoşkun)
 
+ * Allow file names with colons in ``dulwich archive`` and ``tar_stream``
+   again. NTFS spellings of ``.git``, such as ``.git:foo`` and ``git~1``,
+   are still rejected. (Jelmer Vernooĳ, #2597)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

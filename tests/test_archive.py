@@ -21,6 +21,7 @@
 
 """Tests for archive support."""
 
+import os
 import struct
 import tarfile
 from io import BytesIO
@@ -135,7 +136,7 @@ class ArchiveTests(TestCase):
 
         Mirrors git's ``error: invalid path`` from ``git archive`` for
         absolute paths, parent-traversal, ``.git`` aliases, embedded
-        backslashes, and NTFS alternate-data-stream separators.
+        backslashes, and NTFS spellings of ``.git``.
         """
         # NUL is excluded here because Tree serialization uses it as a name
         # terminator, so a NUL-containing name cannot be round-tripped via the
@@ -146,7 +147,10 @@ class ArchiveTests(TestCase):
             b".git/hooks/pre-commit",
             b"..\\evil.txt",
             b".git\\hooks\\pre-commit",
-            b"visible.txt:hidden",
+            b".git:hidden",
+            b".git::$INDEX_ALLOCATION",
+            b"git~1",
+            b"git~1:hidden",
             b"..",
             b".git",
             b".GIT",
@@ -162,6 +166,24 @@ class ArchiveTests(TestCase):
             with self.assertRaises(UnsafeArchivePathError, msg=repr(name)) as cm:
                 b"".join(tar_stream(store, t, mtime=0))
             self.assertEqual(name, cm.exception.path)
+
+    def test_colon_in_name(self) -> None:
+        store = MemoryObjectStore()
+        b1 = Blob.from_string(b"x")
+        store.add_object(b1)
+        t = Tree()
+        t.add(b"usb:btusb", 0o100644, b1.id)
+        store.add_object(t)
+        with tarfile.open(
+            fileobj=BytesIO(b"".join(tar_stream(store, t, mtime=0)))
+        ) as tf:
+            self.assertEqual(["usb:btusb"], tf.getnames())
+
+    def test_dos_drive_prefix(self) -> None:
+        self.assertFalse(_is_unsafe_archive_path(b"C:foo", reject_dos_drive=False))
+        self.assertTrue(_is_unsafe_archive_path(b"C:foo", reject_dos_drive=True))
+        self.assertFalse(_is_unsafe_archive_path(b"usb:btusb", reject_dos_drive=True))
+        self.assertEqual(os.name == "nt", _is_unsafe_archive_path(b"C:foo"))
 
     def test_is_unsafe_archive_path_nul(self) -> None:
         """NUL bytes in a path are rejected even though they can't be stored in a Tree."""

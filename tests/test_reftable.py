@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from io import BytesIO
 
+from dulwich.file import FileLocked
 from dulwich.reftable import (
     REF_VALUE_REF,
     REF_VALUE_SYMREF,
@@ -326,6 +327,57 @@ class TestReftableRefsContainer(unittest.TestCase):
         self._write_tables_list(b"../../secret_outside.txt\n")
         with self.assertRaises(ValueError):
             self.container.allkeys()
+
+
+class TestReftableLocking(unittest.TestCase):
+    """Test the tables.list writer lock."""
+
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.test_dir)
+        self.container = ReftableRefsContainer(self.test_dir)
+
+    def _lock_path(self):
+        return os.path.join(self.container.reftable_dir, "tables.list.lock")
+
+    def test_lock_held_during_write(self):
+        with self.container._lock_tables_list():
+            self.assertTrue(os.path.exists(self._lock_path()))
+        self.assertFalse(os.path.exists(self._lock_path()))
+
+    def test_write_fails_when_lock_held(self):
+        other = ReftableRefsContainer(self.test_dir)
+        with other._lock_tables_list():
+            self.assertRaises(
+                FileLocked,
+                self.container.add_if_new,
+                b"refs/heads/master",
+                b"a" * 40,
+            )
+        self.assertTrue(self.container.add_if_new(b"refs/heads/master", b"a" * 40))
+
+    def test_compare_and_swap_reads_under_lock(self):
+        self.container.add_if_new(b"refs/heads/master", b"a" * 40)
+        self.assertTrue(
+            self.container.set_if_equals(b"refs/heads/master", b"a" * 40, b"b" * 40)
+        )
+        self.assertFalse(
+            self.container.set_if_equals(b"refs/heads/master", b"a" * 40, b"c" * 40)
+        )
+        self.assertEqual(b"b" * 40, self.container.read_loose_ref(b"refs/heads/master"))
+
+    def test_failed_write_leaves_tables_list_intact(self):
+        self.container.add_if_new(b"refs/heads/master", b"a" * 40)
+        before = self.container._get_table_files()
+
+        class Boom(Exception):
+            pass
+
+        with self.assertRaises(Boom):
+            with self.container._lock_tables_list():
+                raise Boom
+        self.assertFalse(os.path.exists(self._lock_path()))
+        self.assertEqual(before, self.container._get_table_files())
 
 
 if __name__ == "__main__":

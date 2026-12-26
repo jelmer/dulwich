@@ -26,11 +26,15 @@ with MIDX files created by C Git, and that Git can read MIDX files created
 by Dulwich.
 """
 
+import hashlib
 import os
+import struct
 import tempfile
 
-from dulwich.midx import load_midx
+from dulwich.midx import CHUNK_LOFF, load_midx
 from dulwich.object_store import DiskObjectStore
+from dulwich.objects import RawObjectID
+from dulwich.pack import write_pack_index_v2
 from dulwich.repo import Repo
 
 from .utils import CompatTestCase, rmtree_ro, run_git_or_fail
@@ -314,3 +318,88 @@ class MIDXCompatTests(CompatTestCase):
                 self.assertGreaterEqual(len(midx), 0)
             finally:
                 midx.close()
+
+    def _create_synthetic_pack_repo(self, entries):
+        """Create a bare repo with a minimal pack and a v2 index with custom offsets."""
+        run_git_or_fail(["init", "--bare", self.repo_path])
+        pack_dir = os.path.join(self.repo_path, "objects", "pack")
+
+        # git multi-pack-index only reads the .idx file and pack header, so a
+        # 32-byte pack file is enough to test multi-GiB offsets.
+        pack_header = b"PACK" + struct.pack(">LL", 2, len(entries))
+        pack_checksum = hashlib.sha1(pack_header).digest()
+        pack_base = f"pack-{pack_checksum.hex()}"
+        with open(os.path.join(pack_dir, pack_base + ".pack"), "wb") as f:
+            f.write(pack_header)
+            f.write(pack_checksum)
+
+        with open(os.path.join(pack_dir, pack_base + ".idx"), "wb") as f:
+            write_pack_index_v2(f, entries, pack_checksum)
+
+        return pack_dir, pack_base + ".idx"
+
+    def test_large_offsets_between_2gib_and_4gib(self):
+        """Dulwich reads a git-written MIDX with 2-4 GiB offsets and no LOFF chunk."""
+        entries = [
+            (RawObjectID(b"\x01" * 20), 12, 0),
+            (RawObjectID(b"\x02" * 20), 2**31, 0),
+            (RawObjectID(b"\x03" * 20), 3 * 2**30, 0),
+            (RawObjectID(b"\x04" * 20), 2**32 - 1, 0),
+        ]
+        pack_dir, idx_name = self._create_synthetic_pack_repo(entries)
+
+        run_git_or_fail(["multi-pack-index", "write"], cwd=self.repo_path)
+        run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
+
+        midx_path = os.path.join(pack_dir, "multi-pack-index")
+        midx = load_midx(midx_path)
+        try:
+            self.assertNotIn(CHUNK_LOFF, midx._chunks)
+            self.assertEqual(
+                [(sha, idx_name, offset) for sha, offset, _ in entries],
+                list(midx.iterentries()),
+            )
+            for sha, offset, _ in entries:
+                self.assertEqual((idx_name, offset), midx.object_offset(sha))
+        finally:
+            midx.close()
+
+        repo = Repo(self.repo_path)
+        try:
+            repo.object_store.write_midx()
+        finally:
+            repo.close()
+        run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
+
+    def test_large_offsets_with_loff(self):
+        """Dulwich reads a git-written MIDX with both 2-4 GiB and >4 GiB offsets."""
+        entries = [
+            (RawObjectID(b"\x01" * 20), 12, 0),
+            (RawObjectID(b"\x02" * 20), 3 * 2**30, 0),
+            (RawObjectID(b"\x03" * 20), 2**32, 0),
+            (RawObjectID(b"\x04" * 20), 5 * 2**30, 0),
+        ]
+        pack_dir, idx_name = self._create_synthetic_pack_repo(entries)
+
+        run_git_or_fail(["multi-pack-index", "write"], cwd=self.repo_path)
+        run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
+
+        midx_path = os.path.join(pack_dir, "multi-pack-index")
+        midx = load_midx(midx_path)
+        try:
+            self.assertIn(CHUNK_LOFF, midx._chunks)
+            self.assertEqual(
+                [(sha, idx_name, offset) for sha, offset, _ in entries],
+                list(midx.iterentries()),
+            )
+            for sha, offset, _ in entries:
+                self.assertEqual((idx_name, offset), midx.object_offset(sha))
+        finally:
+            midx.close()
+
+        repo = Repo(self.repo_path)
+        try:
+            repo.object_store.write_midx()
+        finally:
+            repo.close()
+        run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)

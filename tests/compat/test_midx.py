@@ -338,8 +338,21 @@ class MIDXCompatTests(CompatTestCase):
 
         return pack_dir, pack_base + ".idx"
 
+    def _assert_midx_entries(self, midx_path, idx_name, entries, *, expect_loff):
+        midx = load_midx(midx_path)
+        try:
+            self.assertEqual(expect_loff, CHUNK_LOFF in midx._chunks)
+            self.assertEqual(
+                [(sha, idx_name, offset) for sha, offset, _ in entries],
+                list(midx.iterentries()),
+            )
+            for sha, offset, _ in entries:
+                self.assertEqual((idx_name, offset), midx.object_offset(sha))
+        finally:
+            midx.close()
+
     def test_large_offsets_between_2gib_and_4gib(self):
-        """Dulwich reads a git-written MIDX with 2-4 GiB offsets and no LOFF chunk."""
+        """Dulwich and git both omit LOFF for 2-4 GiB offsets and read them back."""
         entries = [
             (RawObjectID(b"\x01" * 20), 12, 0),
             (RawObjectID(b"\x02" * 20), 2**31, 0),
@@ -347,22 +360,11 @@ class MIDXCompatTests(CompatTestCase):
             (RawObjectID(b"\x04" * 20), 2**32 - 1, 0),
         ]
         pack_dir, idx_name = self._create_synthetic_pack_repo(entries)
+        midx_path = os.path.join(pack_dir, "multi-pack-index")
 
         run_git_or_fail(["multi-pack-index", "write"], cwd=self.repo_path)
         run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
-
-        midx_path = os.path.join(pack_dir, "multi-pack-index")
-        midx = load_midx(midx_path)
-        try:
-            self.assertNotIn(CHUNK_LOFF, midx._chunks)
-            self.assertEqual(
-                [(sha, idx_name, offset) for sha, offset, _ in entries],
-                list(midx.iterentries()),
-            )
-            for sha, offset, _ in entries:
-                self.assertEqual((idx_name, offset), midx.object_offset(sha))
-        finally:
-            midx.close()
+        self._assert_midx_entries(midx_path, idx_name, entries, expect_loff=False)
 
         repo = Repo(self.repo_path)
         try:
@@ -370,9 +372,10 @@ class MIDXCompatTests(CompatTestCase):
         finally:
             repo.close()
         run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
+        self._assert_midx_entries(midx_path, idx_name, entries, expect_loff=False)
 
     def test_large_offsets_with_loff(self):
-        """Dulwich reads a git-written MIDX with both 2-4 GiB and >4 GiB offsets."""
+        """Dulwich and git both use LOFF when any offset is >= 4 GiB."""
         entries = [
             (RawObjectID(b"\x01" * 20), 12, 0),
             (RawObjectID(b"\x02" * 20), 3 * 2**30, 0),
@@ -380,22 +383,11 @@ class MIDXCompatTests(CompatTestCase):
             (RawObjectID(b"\x04" * 20), 5 * 2**30, 0),
         ]
         pack_dir, idx_name = self._create_synthetic_pack_repo(entries)
+        midx_path = os.path.join(pack_dir, "multi-pack-index")
 
         run_git_or_fail(["multi-pack-index", "write"], cwd=self.repo_path)
         run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
-
-        midx_path = os.path.join(pack_dir, "multi-pack-index")
-        midx = load_midx(midx_path)
-        try:
-            self.assertIn(CHUNK_LOFF, midx._chunks)
-            self.assertEqual(
-                [(sha, idx_name, offset) for sha, offset, _ in entries],
-                list(midx.iterentries()),
-            )
-            for sha, offset, _ in entries:
-                self.assertEqual((idx_name, offset), midx.object_offset(sha))
-        finally:
-            midx.close()
+        self._assert_midx_entries(midx_path, idx_name, entries, expect_loff=True)
 
         repo = Repo(self.repo_path)
         try:
@@ -403,3 +395,4 @@ class MIDXCompatTests(CompatTestCase):
         finally:
             repo.close()
         run_git_or_fail(["multi-pack-index", "verify"], cwd=self.repo_path)
+        self._assert_midx_entries(midx_path, idx_name, entries, expect_loff=True)

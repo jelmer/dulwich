@@ -527,8 +527,8 @@ def write_midx(
     # We'll determine if LOFF is needed later
     chunk_count = 4  # PNAM, OIDF, OIDL, OOFF
 
-    # Check if we need LOFF chunk (for offsets >= 2^31)
-    need_loff = any(offset >= 2**31 for _sha, _pack_id, offset in all_objects)
+    # LOFF is only needed when some offset does not fit in 32 bits.
+    need_loff = any(offset >= 2**32 for _sha, _pack_id, offset in all_objects)
     if need_loff:
         chunk_count += 1
 
@@ -625,7 +625,7 @@ def write_midx(
     for _sha, pack_id, offset in all_objects:
         writer.write(struct.pack(">L", pack_id))
 
-        if offset >= 2**31:
+        if need_loff and offset >= 2**31:
             # Use large offset table
             large_offset_index = len(large_offsets)
             large_offsets.append(offset)

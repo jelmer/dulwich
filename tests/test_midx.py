@@ -21,14 +21,13 @@
 
 """Tests for multi-pack-index (MIDX) functionality."""
 
-import hashlib
 import os
-import struct
 import tempfile
 from io import BytesIO
 from unittest import TestCase
 
 from dulwich.midx import (
+    CHUNK_LOFF,
     HASH_ALGORITHM_SHA1,
     MultiPackIndex,
     write_midx,
@@ -148,16 +147,18 @@ class MIDXWriteTests(TestCase):
         self.assertEqual("pack-222.idx", result[0])
 
     def test_write_large_offsets(self):
-        """Test writing a MIDX file with large offsets (>= 2^31)."""
+        """Test writing a MIDX file with large offsets (>= 2^32)."""
         f = BytesIO()
 
+        mid_offset = 3 * 2**30  # Uses LOFF once another offset requires LOFF
         large_offset = 2**32  # Offset that requires LOFF chunk
         pack_entries = [
             (
                 "pack-large.idx",
                 [
                     (b"\x01" * 20, 100, 0),
-                    (b"\x02" * 20, large_offset, 0),  # Large offset
+                    (b"\x02" * 20, mid_offset, 0),
+                    (b"\x03" * 20, large_offset, 0),
                 ],
             )
         ]
@@ -168,31 +169,29 @@ class MIDXWriteTests(TestCase):
         # Read it back
         f.seek(0)
         midx = MultiPackIndex("test.midx", file=f, contents=f.read())
+        self.addCleanup(midx.close)
 
-        self.assertEqual(2, len(midx))
+        self.assertEqual(3, len(midx))
+        self.assertIn(CHUNK_LOFF, midx._chunks)
 
-        # Small offset should work
-        result = midx.object_offset(b"\x01" * 20)
-        self.assertIsNotNone(result)
-        self.assertEqual(100, result[1])
-
-        # Large offset should work
-        result = midx.object_offset(b"\x02" * 20)
-        self.assertIsNotNone(result)
-        self.assertEqual(large_offset, result[1])
+        self.assertEqual(("pack-large.idx", 100), midx.object_offset(b"\x01" * 20))
+        self.assertEqual(
+            ("pack-large.idx", mid_offset), midx.object_offset(b"\x02" * 20)
+        )
+        self.assertEqual(
+            ("pack-large.idx", large_offset), midx.object_offset(b"\x03" * 20)
+        )
 
     def test_offset_over_2gib_without_loff(self):
         """Offsets with the MSB set are plain offsets if there is no LOFF chunk."""
         offset = 3 * 2**30
         sha = RawObjectID(b"\x02" * 20)
         f = BytesIO()
-        write_midx(f, [("pack-large.idx", [(sha, 0, 0)])])
-        contents = f.getvalue()
-        # The offset is the last field of OOFF, right before the checksum.
-        body = contents[:-24] + struct.pack(">L", offset)
-        midx = MultiPackIndex("test.midx", contents=body + hashlib.sha1(body).digest())
+        write_midx(f, [("pack-large.idx", [(sha, offset, 0)])])
+        midx = MultiPackIndex("test.midx", contents=f.getvalue())
         self.addCleanup(midx.close)
 
+        self.assertNotIn(CHUNK_LOFF, midx._chunks)
         self.assertEqual(("pack-large.idx", offset), midx.object_offset(sha))
 
     def test_write_duplicate_objects_across_packs(self):

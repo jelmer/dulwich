@@ -38,6 +38,10 @@
  * Fix ``apply_delta`` accepting a delta with an extra copy or insert
    op at the end that doesn't fit in the target. (Mehmet Akif Çoşkun)
 
+ * Support bundles for SHA-256 repositories. The ``object-format``
+   capability was ignored when reading or fetching from a bundle and not
+   written when creating one. (Jelmer Vernooĳ, #2640)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

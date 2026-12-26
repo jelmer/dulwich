@@ -35,6 +35,9 @@
    which could stall ``clone`` and ``status``. Reported by F1Security
    Team HLML (@HLMLSAMDO). (Jelmer Vernooĳ)
 
+ * Fix ``apply_delta`` accepting a delta with an extra copy or insert
+   op at the end that doesn't fit in the target. (Mehmet Akif Çoşkun)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

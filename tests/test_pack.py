@@ -316,7 +316,7 @@ class TestPackDeltas(TestCase):
         # must be rejected at the second copy, not after producing them all.
         base = b"a" * 0x20000
         delta = b"\x80\x80\x08\x80\x80\x04" + b"\x80" * 100
-        with self.assertRaisesRegex(ApplyDeltaError, "^delta not empty"):
+        with self.assertRaisesRegex(ApplyDeltaError, "^copy op out of bounds"):
             apply_delta_func(base, delta)
 
     test_apply_delta_copy_beyond_dest_size_py = functest_builder(
@@ -336,6 +336,23 @@ class TestPackDeltas(TestCase):
     )
     test_apply_delta_insert_beyond_dest_size_extension = ext_functest_builder(
         _do_test_apply_delta_insert_beyond_dest_size, _apply_delta_rs
+    )
+
+    def _do_test_apply_delta_trailing_op(self, apply_delta_func):
+        # The delta is complete before its last byte. The extra op does not
+        # fit in dest_size.
+        base = b"hello world"
+        delta = b"\x0b\x05\x90\x05"
+        self.assertEqual(b"hello", b"".join(apply_delta_func(base, delta)))
+        for op in (b"a", b"\x01", b"\x80"):
+            with self.subTest(op=op):
+                self.assertRaises(ApplyDeltaError, apply_delta_func, base, delta + op)
+
+    test_apply_delta_trailing_op_py = functest_builder(
+        _do_test_apply_delta_trailing_op, _apply_delta_py
+    )
+    test_apply_delta_trailing_op_extension = ext_functest_builder(
+        _do_test_apply_delta_trailing_op, _apply_delta_rs
     )
 
     def _do_test_apply_delta_header_overflow(self, apply_delta_func):

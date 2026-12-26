@@ -1435,6 +1435,34 @@ class FileSystemBackendTests(TestCase):
             )
         )
 
+    def test_namespace(self) -> None:
+        c1 = make_commit()
+        self.repo.object_store.add_object(c1)
+        self.repo.refs[b"refs/heads/master"] = c1.id
+        self.repo.refs[b"refs/namespaces/foo/refs/heads/feature"] = c1.id
+        if sys.platform == "win32":
+            backend = FileSystemBackend(self.path[0] + ":" + os.sep, namespace=b"foo")
+        else:
+            backend = FileSystemBackend(namespace=b"foo")
+        repo = backend.open_repository(self.path)
+        refs = repo.get_refs()
+        self.assertIn(b"refs/heads/feature", refs)
+        self.assertNotIn(b"refs/heads/master", refs)
+        self.assertNotIn(b"refs/namespaces/foo/refs/heads/feature", refs)
+
+        # Writes through the backend land inside the namespace
+        repo.refs[b"refs/heads/new"] = c1.id
+        self.assertEqual(c1.id, self.repo.refs[b"refs/namespaces/foo/refs/heads/new"])
+        self.assertNotIn(b"refs/heads/new", self.repo.refs)
+
+    def test_empty_namespace(self) -> None:
+        c1 = make_commit()
+        self.repo.object_store.add_object(c1)
+        self.repo.refs[b"refs/heads/master"] = c1.id
+        backend = FileSystemBackend(self.backend.root, namespace=b"")
+        repo = backend.open_repository(self.path)
+        self.assertIn(b"refs/heads/master", repo.get_refs())
+
 
 class DictBackendTests(TestCase):
     """Tests for DictBackend."""

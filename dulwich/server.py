@@ -159,7 +159,7 @@ from .protocol import (
     symref_capabilities,
     write_info_refs,
 )
-from .refs import Ref, RefsContainer, check_ref_format
+from .refs import NamespacedRefsContainer, Ref, RefsContainer, check_ref_format
 from .repo import Repo
 
 logger = log_utils.getLogger(__name__)
@@ -308,14 +308,18 @@ class DictBackend(Backend):
 class FileSystemBackend(Backend):
     """Simple backend looking up Git repositories in the local file system."""
 
-    def __init__(self, root: str = os.sep) -> None:
+    def __init__(self, root: str = os.sep, namespace: bytes | None = None) -> None:
         """Initialize a FileSystemBackend.
 
         Args:
           root: Root directory to serve repositories from
+          namespace: Optional ref namespace (as with GIT_NAMESPACE). When set,
+            only refs under refs/namespaces/<namespace>/ are visible to
+            clients, and refs they push are stored there.
         """
         super().__init__()
         self.root = (os.path.abspath(root) + os.sep).replace(os.sep * 2, os.sep)
+        self.namespace = namespace or None
 
     def open_repository(self, path: str) -> BackendRepo:
         """Open a repository from the filesystem.
@@ -336,7 +340,10 @@ class FileSystemBackend(Backend):
         normcase_root = os.path.normcase(self.root)
         if not normcase_abspath.startswith(normcase_root):
             raise NotGitRepository(f"Path {path!r} not inside root {self.root!r}")
-        return Repo(abspath)
+        repo = Repo(abspath)
+        if self.namespace is not None:
+            repo.refs = NamespacedRefsContainer(repo.refs, self.namespace)
+        return repo
 
 
 class Handler:

@@ -342,6 +342,17 @@ who\"
         c.write_to_file(f)
         self.assertEqual(b'[xandikos]\n\tcolor = "#665544"\n', f.getvalue())
 
+    def test_set_semicolon_gets_quoted(self) -> None:
+        # An unquoted ";" starts a comment, so values containing one
+        # (e.g. shell aliases) must be quoted to survive a roundtrip.
+        for value in (b"a;b", b";lead", b"!git add .; git commit"):
+            c = ConfigFile()
+            c.set((b"alias",), b"ci", value)
+            f = BytesIO()
+            c.write_to_file(f)
+            reparsed = self.from_file(f.getvalue())
+            self.assertEqual(value, reparsed.get((b"alias",), b"ci"))
+
     def test_windows_path_with_trailing_backslash_unquoted(self) -> None:
         """Test that Windows paths ending with escaped backslash are handled correctly."""
         # This reproduces the issue from https://github.com/jelmer/dulwich/issues/1088

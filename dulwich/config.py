@@ -755,6 +755,7 @@ def _format_string(value: bytes) -> bytes:
         value.startswith((b" ", b"\t"))
         or value.endswith((b" ", b"\t"))
         or b"#" in value
+        or b";" in value
         # A carriage return is written literally, so it has to be quoted:
         # an unquoted trailing one would be read back as a line ending.
         or b"\r" in value

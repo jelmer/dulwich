@@ -2361,7 +2361,10 @@ class TraditionalGitClient(GitClient):
                 for pkt in arg_packets:
                     proto.write_pkt_line(pkt)
                 proto.write_pkt_line(None)
-                refs, symrefs, _peeled = read_pkt_refs_v2(proto.read_pkt_seq())
+                refs, symrefs, peeled = read_pkt_refs_v2(proto.read_pkt_seq())
+                # Protocol v1 lists peeled tags as refs of their own.
+                for refname, refvalue in peeled.items():
+                    refs[Ref(refname + PEELED_TAG_SUFFIX)] = refvalue
             else:
                 try:
                     refs_v1, server_capabilities = read_pkt_refs_v1(
@@ -5088,12 +5091,14 @@ class AbstractHttpGitClient(GitClient):
 
         """
         url = self._get_url(path)
-        refs, server_capabilities, url, symrefs, _peeled = self._discover_references(
+        refs, server_capabilities, url, symrefs, peeled = self._discover_references(
             b"git-upload-pack",
             url,
             protocol_version=protocol_version,
             ref_prefix=ref_prefix,
         )
+        for refname, refvalue in peeled.items():
+            refs[Ref(refname + PEELED_TAG_SUFFIX)] = refvalue
         (
             negotiated_capabilities,
             capa_symrefs,

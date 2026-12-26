@@ -22,16 +22,17 @@
 """Tests for bundle support."""
 
 import os
+import shutil
 import tempfile
 from io import BytesIO
 
 from dulwich.bundle import Bundle, create_bundle_from_repo, read_bundle, write_bundle
-from dulwich.object_format import DEFAULT_OBJECT_FORMAT
+from dulwich.object_format import DEFAULT_OBJECT_FORMAT, SHA256
 from dulwich.object_store import MemoryObjectStore
 from dulwich.objects import Blob, Commit, Tree
 from dulwich.pack import PackData, write_pack_objects
 from dulwich.refs import Ref
-from dulwich.repo import MemoryRepo
+from dulwich.repo import MemoryRepo, Repo
 
 from . import TestCase
 
@@ -541,6 +542,73 @@ class BundleTests(TestCase):
         # Verify the prerequisite was added correctly
         self.assertEqual(len(bundle.prerequisites), 1)
         self.assertEqual(bundle.prerequisites[0][0], prereq_hex)
+
+    def _make_sha256_repo(self) -> tuple[Repo, Commit]:
+        path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, path)
+        repo = Repo.init_bare(path, object_format="sha256")
+        self.addCleanup(repo.close)
+        blob = Blob.from_string(b"Hello world")
+        tree = Tree()
+        tree.add(b"hello.txt", 0o100644, blob.get_id(SHA256))
+        commit = Commit()
+        commit.tree = tree.get_id(SHA256)
+        commit.message = b"Initial commit"
+        commit.author = commit.committer = b"Test User <test@example.com>"
+        commit.commit_time = commit.author_time = 1234567890
+        commit.commit_timezone = commit.author_timezone = 0
+        for obj in (blob, tree, commit):
+            repo.object_store.add_object(obj)
+        repo.refs[b"refs/heads/master"] = commit.get_id(SHA256)
+        return repo, commit
+
+    def test_sha256_roundtrip(self) -> None:
+        repo, commit = self._make_sha256_repo()
+        f = BytesIO()
+        with create_bundle_from_repo(repo) as bundle:
+            write_bundle(f, bundle)
+        f.seek(0)
+        target_path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, target_path)
+        target = Repo.init_bare(target_path, object_format="sha256")
+        self.addCleanup(target.close)
+        with read_bundle(f) as bundle:
+            self.assertEqual(3, bundle.version)
+            self.assertEqual({"object-format": "sha256"}, bundle.capabilities)
+            self.assertEqual(SHA256, bundle.object_format)
+            bundle.store_objects(target.object_store)
+        self.assertEqual(set(repo.object_store), set(target.object_store))
+        self.assertEqual(
+            b"Initial commit", target.object_store[commit.get_id(SHA256)].message
+        )
+
+    def test_sha256_requires_v3(self) -> None:
+        repo, _commit = self._make_sha256_repo()
+        with self.assertRaises(ValueError):
+            create_bundle_from_repo(repo, version=2)
+
+    def test_sha256_prerequisite(self) -> None:
+        repo, commit = self._make_sha256_repo()
+        commit_id = commit.get_id(SHA256)
+        with create_bundle_from_repo(repo, prerequisites=[commit_id]) as bundle:
+            self.assertEqual([(commit_id, b"")], bundle.prerequisites)
+        with self.assertRaises(ValueError):
+            create_bundle_from_repo(repo, prerequisites=[b"aa" * 20])
+
+    def test_store_objects_object_format_mismatch(self) -> None:
+        repo, _commit = self._make_sha256_repo()
+        f = BytesIO()
+        with create_bundle_from_repo(repo) as bundle:
+            write_bundle(f, bundle)
+        f.seek(0)
+        store = MemoryObjectStore()
+        with read_bundle(f) as bundle:
+            self.assertRaises(ValueError, bundle.store_objects, store)
+        self.assertEqual([], list(store))
+
+    def test_read_bundle_unknown_object_format(self) -> None:
+        f = BytesIO(b"# v3 git bundle\n@object-format=md5\n\nPACK")
+        self.assertRaises(ValueError, read_bundle, f)
 
     def test_store_objects_resolves_deltas(self) -> None:
         """store_objects() must resolve OFS_DELTA/REF_DELTA entries.

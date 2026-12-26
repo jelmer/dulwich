@@ -37,6 +37,7 @@ __all__ = [
     "fetch_bundle_uri",
     "parse_bundle_list",
     "parse_bundle_uri_advertisement",
+    "store_bundle",
 ]
 
 from collections.abc import Callable
@@ -312,6 +313,36 @@ def fetch_bundle_uri(
         ) from e
 
 
+def store_bundle(
+    repo: "BaseRepo",
+    bundle: "Bundle",
+    progress: Callable[[bytes], None] | None = None,
+) -> None:
+    """Store the objects of a bundle in a repository.
+
+    Args:
+        repo: The target repository
+        bundle: The bundle whose objects to store
+        progress: Optional callback for progress reporting
+
+    Raises:
+        BundleURIError: If the repository has objects in another object format
+    """
+    if bundle.object_format != repo.object_format:
+        # Change the repo's format if it's empty
+        try:
+            repo._change_object_format(bundle.object_format.name)
+        except AssertionError as e:
+            raise BundleURIError(
+                f"Bundle uses object format {bundle.object_format}, "
+                f"repository uses {repo.object_format}"
+            ) from e
+    bundle.store_objects(
+        repo.object_store,
+        progress=lambda msg: progress(msg.encode("utf-8")) if progress else None,
+    )
+
+
 def apply_bundle_uri(
     repo: "BaseRepo",
     uri: str,
@@ -348,12 +379,7 @@ def apply_bundle_uri(
     if bundle is not None:
         # Single bundle case
         try:
-            bundle.store_objects(
-                repo.object_store,
-                progress=lambda msg: (
-                    progress(msg.encode("utf-8")) if progress else None
-                ),
-            )
+            store_bundle(repo, bundle, progress)
             for ref, sha in bundle.references.items():
                 all_refs[ref] = sha
         finally:
@@ -377,12 +403,7 @@ def apply_bundle_uri(
                 entry_bundle, _ = fetch_bundle_uri(entry.uri, progress=progress)
                 if entry_bundle is not None:
                     try:
-                        entry_bundle.store_objects(
-                            repo.object_store,
-                            progress=lambda msg: (
-                                progress(msg.encode("utf-8")) if progress else None
-                            ),
-                        )
+                        store_bundle(repo, entry_bundle, progress)
                         for ref, sha in entry_bundle.references.items():
                             all_refs[ref] = sha
                     finally:
@@ -478,12 +499,7 @@ def apply_bundle_uri(
                     )
                 continue
 
-            entry_bundle.store_objects(
-                repo.object_store,
-                progress=lambda msg: (
-                    progress(msg.encode("utf-8")) if progress else None
-                ),
-            )
+            store_bundle(repo, entry_bundle, progress)
             for ref, sha in entry_bundle.references.items():
                 all_refs[ref] = sha
 

@@ -3674,6 +3674,10 @@ class BundleClient(GitClient):
         else:
             _ = determine_wants(refs, None)
 
+        if bundle.object_format != target.object_format:
+            # Change the target repo's format if it's empty
+            target._change_object_format(bundle.object_format.name)
+
         # Add pack data to target repository
         # Need to reopen the file for pack data access
         with open(path, "rb") as pack_file:
@@ -3687,7 +3691,7 @@ class BundleClient(GitClient):
         from io import BytesIO
 
         pack_io = BytesIO(pack_bytes)
-        pack_data = PackData.from_file(pack_io, object_format=DEFAULT_OBJECT_FORMAT)
+        pack_data = PackData.from_file(pack_io, object_format=bundle.object_format)
         try:
             target.object_store.add_pack_data(len(pack_data), pack_data.iter_unpacked())
         finally:
@@ -3703,7 +3707,12 @@ class BundleClient(GitClient):
                         break
             refs = filtered_refs
 
-        return FetchPackResult(_to_optional_dict(refs), {}, agent_string())
+        return FetchPackResult(
+            _to_optional_dict(refs),
+            {},
+            agent_string(),
+            object_format=bundle.object_format.name,
+        )
 
     def fetch_pack(
         self,
@@ -3752,7 +3761,12 @@ class BundleClient(GitClient):
                         break
             refs = filtered_refs
 
-        return FetchPackResult(_to_optional_dict(refs), {}, agent_string())
+        return FetchPackResult(
+            _to_optional_dict(refs),
+            {},
+            agent_string(),
+            object_format=bundle.object_format.name,
+        )
 
     def get_refs(
         self,
@@ -3776,7 +3790,9 @@ class BundleClient(GitClient):
             refs = filtered_refs
 
         # Bundle refs are always concrete (never None), but LsRemoteResult expects Optional
-        return LsRemoteResult(_to_optional_dict(refs), {})
+        return LsRemoteResult(
+            _to_optional_dict(refs), {}, object_format=bundle.object_format.name
+        )
 
 
 # What Git client to use for local access

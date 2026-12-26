@@ -25,6 +25,7 @@ import os
 import tempfile
 
 from dulwich.bundle import create_bundle_from_repo, read_bundle, write_bundle
+from dulwich.client import BundleClient
 from dulwich.objects import Commit, Tree
 from dulwich.repo import Repo
 
@@ -337,3 +338,54 @@ class CompatBundleTestCase(CompatTestCase):
         # Verify we can retrieve the commit
         commit = unbundle_repo.object_store[head_sha]
         self.assertEqual(b"Commit 2\n", commit.message)
+
+
+class CompatSHA256BundleTestCase(CompatTestCase):
+    min_git_version = (2, 29, 0)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.test_dir = tempfile.mkdtemp()
+        self.addCleanup(rmtree_ro, self.test_dir)
+        self.repo_path = os.path.join(self.test_dir, "repo")
+        run_git_or_fail(["init", "-q", "--object-format=sha256", self.repo_path])
+        os.mkdir(os.path.join(self.repo_path, "sub"))
+        for content in ("content 1\n", "content 2\n"):
+            with open(os.path.join(self.repo_path, "sub", "test.txt"), "w") as f:
+                f.write(content)
+            run_git_or_fail(["add", "."], cwd=self.repo_path)
+            run_git_or_fail(["commit", "-m", "Commit"], cwd=self.repo_path)
+        self.head = run_git_or_fail(["rev-parse", "HEAD"], cwd=self.repo_path).strip()
+        self.bundle_path = os.path.join(self.test_dir, "test.bundle")
+
+    def _create_git_bundle(self) -> None:
+        run_git_or_fail(
+            ["bundle", "create", self.bundle_path, "--all"], cwd=self.repo_path
+        )
+
+    def test_unbundle_git_bundle(self) -> None:
+        self._create_git_bundle()
+        target_path = os.path.join(self.test_dir, "target")
+        with Repo.init_bare(target_path, mkdir=True, object_format="sha256") as target:
+            with open(self.bundle_path, "rb") as f, read_bundle(f) as bundle:
+                bundle.store_objects(target.object_store)
+        run_git_or_fail(["fsck", "--strict", self.head.decode()], cwd=target_path)
+
+    def test_clone_git_bundle(self) -> None:
+        self._create_git_bundle()
+        target_path = os.path.join(self.test_dir, "target")
+        with BundleClient().clone(self.bundle_path, target_path, mkdir=True) as target:
+            self.assertEqual("sha256", target.object_format.name)
+        run_git_or_fail(["fsck", "--strict", self.head.decode()], cwd=target_path)
+
+    def test_git_reads_bundle(self) -> None:
+        with (
+            Repo(self.repo_path) as repo,
+            create_bundle_from_repo(repo) as bundle,
+            open(self.bundle_path, "wb") as f,
+        ):
+            write_bundle(f, bundle)
+        run_git_or_fail(["bundle", "verify", self.bundle_path], cwd=self.repo_path)
+        target_path = os.path.join(self.test_dir, "target")
+        run_git_or_fail(["clone", "--bare", self.bundle_path, target_path])
+        run_git_or_fail(["fsck", "--strict", self.head.decode()], cwd=target_path)

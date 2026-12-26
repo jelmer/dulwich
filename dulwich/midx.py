@@ -355,12 +355,9 @@ class MultiPackIndex:
         (pack_id,) = struct.unpack(">L", self._contents[offset : offset + 4])
         (pack_offset,) = struct.unpack(">L", self._contents[offset + 4 : offset + 8])
 
-        # Check if this is a large offset (MSB set)
-        if pack_offset & 0x80000000:
-            # Look up in LOFF chunk
-            if CHUNK_LOFF not in self._chunks:
-                raise ValueError("Large offset found but no LOFF chunk")
-
+        # The MSB only marks an index into LOFF if that chunk exists. Without
+        # it, all offsets are below 2**32 and stored directly.
+        if pack_offset & 0x80000000 and CHUNK_LOFF in self._chunks:
             large_index = pack_offset & 0x7FFFFFFF
             large_offset_pos = self._loff_offset + large_index * 8
             (pack_offset,) = struct.unpack(
@@ -530,8 +527,8 @@ def write_midx(
     # We'll determine if LOFF is needed later
     chunk_count = 4  # PNAM, OIDF, OIDL, OOFF
 
-    # Check if we need LOFF chunk (for offsets >= 2^31)
-    need_loff = any(offset >= 2**31 for _sha, _pack_id, offset in all_objects)
+    # LOFF is only needed when some offset does not fit in 32 bits.
+    need_loff = any(offset >= 2**32 for _sha, _pack_id, offset in all_objects)
     if need_loff:
         chunk_count += 1
 
@@ -628,7 +625,7 @@ def write_midx(
     for _sha, pack_id, offset in all_objects:
         writer.write(struct.pack(">L", pack_id))
 
-        if offset >= 2**31:
+        if need_loff and offset >= 2**31:
             # Use large offset table
             large_offset_index = len(large_offsets)
             large_offsets.append(offset)

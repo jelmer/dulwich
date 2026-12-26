@@ -8,6 +8,10 @@ Overview
 ========
 
 .. include:: ../README.rst
+    :end-before: .. Relative link targets
+
+.. _CONTRIBUTING: https://github.com/jelmer/dulwich/blob/main/CONTRIBUTING.rst
+.. _docs/c-git-compatibility.txt: c-git-compatibility.html
 
 Documentation
 =============

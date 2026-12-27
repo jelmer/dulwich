@@ -50,6 +50,13 @@
    capability was ignored when reading or fetching from a bundle and not
    written when creating one. (Jelmer Vernooĳ, #2640)
 
+ * Fix ``MemoryObjectStore`` and ``MemoryRepo.init_bare`` storing objects
+   under their SHA-1 id when using SHA-256. (Jelmer Vernooĳ)
+
+ * Allow file names with colons in ``dulwich archive`` and ``tar_stream``
+   again. NTFS spellings of ``.git``, such as ``.git:foo`` and ``git~1``,
+   are still rejected. (Jelmer Vernooĳ, #2597)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

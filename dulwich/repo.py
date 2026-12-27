@@ -2840,21 +2840,24 @@ class MemoryRepo(BaseRepo):
 
     filter_context: "FilterContext | None"
 
-    def __init__(self) -> None:
-        """Create a new repository in memory."""
+    def __init__(self, *, object_format: "ObjectFormat | None" = None) -> None:
+        """Create a new repository in memory.
+
+        Args:
+          object_format: Hash algorithm to use (defaults to SHA1)
+        """
         from .config import ConfigFile
-        from .object_format import DEFAULT_OBJECT_FORMAT
 
         self._reflog: list[Any] = []
         refs_container = DictRefsContainer({}, logger=self._append_reflog)
-        BaseRepo.__init__(self, MemoryObjectStore(), refs_container)
+        BaseRepo.__init__(
+            self, MemoryObjectStore(object_format=object_format), refs_container
+        )
         self._named_files: dict[str, bytes] = {}
         self.bare = True
         self._config = ConfigFile()
         self._description: bytes | None = None
         self.filter_context = None
-        # MemoryRepo defaults to default object format
-        self.object_format = DEFAULT_OBJECT_FORMAT
 
     def _append_reflog(
         self,
@@ -3165,7 +3168,9 @@ class MemoryRepo(BaseRepo):
           format: Repository format version (defaults to 0)
           object_format: Object format to use ("sha1" or "sha256", defaults to "sha1")
         """
-        ret = cls()
+        from .object_format import get_object_format
+
+        ret = cls(object_format=get_object_format(object_format))
         for obj in objects:
             ret.object_store.add_object(obj)
         for refname, sha in refs.items():

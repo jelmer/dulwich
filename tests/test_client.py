@@ -285,6 +285,28 @@ class GitClientTests(TestCase):
         self.assertEqual({}, ret.symrefs)
         self.assertEqual(self.rout.getvalue(), b"0000")
 
+    def test_fetch_pack_v2_peeled_refs(self) -> None:
+        self.rin.write(
+            pkt_line(b"version 2\n")
+            + pkt_line(b"ls-refs\n")
+            + pkt_line(b"fetch\n")
+            + b"0000"
+            + pkt_line(
+                b"55dcc6bf963f922e1ed5c4bbaaefcfacef57b1d7 refs/tags/v1.0 "
+                b"peeled:2f3dc7a53fb752a6961d3a56683df46d4d3bf262\n"
+            )
+            + b"0000"
+        )
+        self.rin.seek(0)
+        ret = self.client.fetch_pack(b"bla", lambda heads, depth=None: [], None, None)
+        self.assertEqual(
+            {
+                b"refs/tags/v1.0": b"55dcc6bf963f922e1ed5c4bbaaefcfacef57b1d7",
+                b"refs/tags/v1.0^{}": b"2f3dc7a53fb752a6961d3a56683df46d4d3bf262",
+            },
+            ret.refs,
+        )
+
     def test_fetch_pack_none(self) -> None:
         self.rin.write(
             b"008855dcc6bf963f922e1ed5c4bbaaefcfacef57b1d7 HEAD\x00multi_ack "
@@ -2411,6 +2433,58 @@ class HttpGitClientTests(TestCase):
         client = HttpGitClient(clone_url, pool_manager=PoolManagerMock(), config=None)
         with self.assertRaises(GitProtocolError, msg=error_msg):
             client.fetch_pack(b"/", check_heads, None, None)
+
+    def test_fetch_pack_peeled_refs(self) -> None:
+        from urllib3.response import HTTPResponse
+
+        info_refs = (
+            pkt_line(b"# service=git-upload-pack\n")
+            + b"0000"
+            + pkt_line(
+                b"55dcc6bf963f922e1ed5c4bbaaefcfacef57b1d7 refs/tags/v1.0\x00"
+                b"multi_ack side-band-64k ofs-delta\n"
+            )
+            + pkt_line(b"2f3dc7a53fb752a6961d3a56683df46d4d3bf262 refs/tags/v1.0^{}\n")
+            + b"0000"
+        )
+
+        class PoolManagerMock:
+            def __init__(self) -> None:
+                self.headers: dict[str, str] = {}
+
+            def request(
+                self,
+                method,
+                url,
+                fields=None,
+                headers=None,
+                redirect=True,
+                preload_content=True,
+            ):
+                return HTTPResponse(
+                    body=BytesIO(info_refs),
+                    headers={
+                        "Content-Type": "application/x-git-upload-pack-advertisement"
+                    },
+                    request_method=method,
+                    request_url=url,
+                    preload_content=preload_content,
+                    status=200,
+                )
+
+        client = HttpGitClient(
+            "https://git.example.org/repo.git/",
+            pool_manager=PoolManagerMock(),
+            config=None,
+        )
+        ret = client.fetch_pack(b"/", lambda heads, depth=None: [], None, None)
+        self.assertEqual(
+            {
+                b"refs/tags/v1.0": b"55dcc6bf963f922e1ed5c4bbaaefcfacef57b1d7",
+                b"refs/tags/v1.0^{}": b"2f3dc7a53fb752a6961d3a56683df46d4d3bf262",
+            },
+            ret.refs,
+        )
 
     def test_fetch_pack_dumb_http(self) -> None:
         from urllib3.response import HTTPResponse

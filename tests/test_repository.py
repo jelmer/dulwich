@@ -42,6 +42,7 @@ from dulwich.errors import NotGitRepository, ObjectFormatException
 from dulwich.file import PERM_EVERYBODY, PERM_GROUP, SharedPerm, calc_shared_perm
 from dulwich.index import commit_tree
 from dulwich.index import get_unstaged_changes as _get_unstaged_changes
+from dulwich.object_format import SHA256
 from dulwich.object_store import tree_lookup_path
 from dulwich.repo import (
     InvalidUserIdentity,
@@ -204,6 +205,13 @@ class CreateRepositoryTests(TestCase):
 
 
 class MemoryRepoTests(TestCase):
+    def test_init_bare_sha256(self) -> None:
+        blob = objects.Blob.from_string(b"contents")
+        r = MemoryRepo.init_bare([blob], {}, object_format="sha256")
+        self.addCleanup(r.close)
+        self.assertEqual("sha256", r.object_store.object_format.name)
+        self.assertEqual([blob.get_id(SHA256)], list(r.object_store))
+
     def test_set_description(self) -> None:
         r = MemoryRepo.init_bare([], {})
         description = b"Some description"

@@ -3165,7 +3165,10 @@ class MemoryRepo(BaseRepo):
           format: Repository format version (defaults to 0)
           object_format: Object format to use ("sha1" or "sha256", defaults to "sha1")
         """
+        from .object_format import get_object_format
+
         ret = cls()
+        ret.object_store.object_format = get_object_format(object_format)
         for obj in objects:
             ret.object_store.add_object(obj)
         for refname, sha in refs.items():

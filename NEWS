@@ -46,6 +46,9 @@
    contained the bytes ``00001c`` or started with ``001c``. A batch update
    would then drop those refs permanently. (Jelmer Vernooĳ)
 
+ * Fix ``MemoryObjectStore`` and ``MemoryRepo.init_bare`` storing objects
+   under their SHA-1 id when using SHA-256. (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

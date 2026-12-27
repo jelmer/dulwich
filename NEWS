@@ -46,6 +46,10 @@
    contained the bytes ``00001c`` or started with ``001c``. A batch update
    would then drop those refs permanently. (Jelmer Vernooĳ)
 
+ * Support bundles for SHA-256 repositories. The ``object-format``
+   capability was ignored when reading or fetching from a bundle and not
+   written when creating one. (Jelmer Vernooĳ, #2640)
+
  * Fix ``MemoryObjectStore`` and ``MemoryRepo.init_bare`` storing objects
    under their SHA-1 id when using SHA-256. (Jelmer Vernooĳ)
 

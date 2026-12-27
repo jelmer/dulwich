@@ -41,9 +41,12 @@ from typing import (
     runtime_checkable,
 )
 
-if TYPE_CHECKING:
-    from .object_format import ObjectFormat
-
+from .object_format import (
+    DEFAULT_OBJECT_FORMAT,
+    ObjectFormat,
+    get_object_format,
+    verify_same_object_format,
+)
 from .objects import ObjectID
 from .pack import PackData, PackInflater, UnpackedObject, write_pack_data
 from .refs import Ref
@@ -53,7 +56,7 @@ from .refs import Ref
 class PackDataLike(Protocol):
     """Protocol for objects that behave like PackData."""
 
-    object_format: "ObjectFormat"
+    object_format: ObjectFormat
 
     def __len__(self) -> int:
         """Return the number of objects in the pack."""
@@ -82,6 +85,15 @@ class Bundle:
     prerequisites: list[tuple[ObjectID, bytes]]
     references: dict[Ref, ObjectID]
     pack_data: PackDataLike | None = None
+
+    @property
+    def object_format(self) -> ObjectFormat:
+        """Object format of the bundle, from its ``object-format`` capability.
+
+        Raises:
+          ValueError: If the bundle uses an unsupported object format
+        """
+        return get_object_format(self.capabilities.get("object-format"))
 
     def __repr__(self) -> str:
         """Return string representation of Bundle."""
@@ -149,9 +161,15 @@ class Bundle:
         Args:
             object_store: The object store to add objects to
             progress: Optional progress callback function
+
+        Raises:
+            ValueError: If the bundle and object store use different object formats
         """
         if self.pack_data is None:
             raise ValueError("pack_data is not loaded")
+        verify_same_object_format(
+            self.pack_data.object_format, object_store.object_format
+        )
         if not isinstance(self.pack_data, PackData):
             # PackInflater resolves deltas by seeking into the pack's
             # backing file, which only a real PackData has.
@@ -204,17 +222,14 @@ def _read_bundle(f: BinaryIO, version: int) -> Bundle:
     if not pack_bytes:
         raise ValueError("Bundle file contains no pack data")
 
-    from .object_format import DEFAULT_OBJECT_FORMAT
-
-    pack_file = BytesIO(pack_bytes)
-    # TODO: Support specifying object format based on bundle metadata
-    pack_data = PackData.from_file(pack_file, object_format=DEFAULT_OBJECT_FORMAT)
     ret = Bundle()
     ret.references = references
     ret.capabilities = capabilities
     ret.prerequisites = prerequisites
-    ret.pack_data = pack_data
     ret.version = version
+    ret.pack_data = PackData.from_file(
+        BytesIO(pack_bytes), object_format=ret.object_format
+    )
     return ret
 
 
@@ -303,8 +318,14 @@ def create_bundle_from_repo(
     if prerequisites is None:
         prerequisites = []
 
-    if capabilities is None:
-        capabilities = {}
+    capabilities = dict(capabilities or {})
+    if repo.object_format != DEFAULT_OBJECT_FORMAT:
+        if version is not None and version < 3:
+            raise ValueError(
+                f"Bundle version {version} does not support "
+                f"object format {repo.object_format}"
+            )
+        capabilities["object-format"] = repo.object_format.name
 
     # Build the references dictionary for the bundle
     bundle_refs: dict[Ref, ObjectID] = {}
@@ -332,9 +353,10 @@ def create_bundle_from_repo(
             raise TypeError(
                 f"Invalid prerequisite type: {type(prereq)}, expected bytes"
             )
-        if len(prereq) != 40:
+        if len(prereq) != repo.object_format.hex_length:
             raise ValueError(
-                f"Invalid prerequisite SHA length: {len(prereq)}, expected 40 hex characters"
+                f"Invalid prerequisite SHA length: {len(prereq)}, "
+                f"expected {repo.object_format.hex_length} hex characters"
             )
         try:
             # Validate it's actually hex
@@ -359,7 +381,7 @@ def create_bundle_from_repo(
             self,
             count: int,
             objects: Iterator[UnpackedObject],
-            object_format: "ObjectFormat",
+            object_format: ObjectFormat,
         ) -> None:
             self._count = count
             self._objects = list(objects)  # Materialize the iterator

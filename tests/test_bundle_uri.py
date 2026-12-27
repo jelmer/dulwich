@@ -22,8 +22,12 @@
 """Tests for bundle URI support."""
 
 import os
+import shutil
 import tempfile
+from io import BytesIO
+from unittest.mock import patch
 
+from dulwich.bundle import Bundle
 from dulwich.bundle_uri import (
     BundleList,
     BundleListEntry,
@@ -31,8 +35,14 @@ from dulwich.bundle_uri import (
     _filter_bundle_entries,
     _is_absolute_uri,
     _resolve_relative_uri,
+    apply_bundle_uri,
     parse_bundle_list,
+    store_bundle,
 )
+from dulwich.object_format import SHA256
+from dulwich.objects import Blob
+from dulwich.pack import PackData, write_pack_objects
+from dulwich.repo import Repo
 
 from . import TestCase
 
@@ -347,3 +357,52 @@ class BundleListTests(TestCase):
         self.assertEqual(bundle_list.mode, "any")
         self.assertEqual(bundle_list.heuristic, "creationToken")
         self.assertEqual(len(bundle_list.entries), 1)
+
+
+class ApplyBundleObjectFormatTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.blob = Blob.from_string(b"contents")
+        f = BytesIO()
+        write_pack_objects(f.write, [(self.blob, None)], object_format=SHA256)
+        f.seek(0)
+        bundle = Bundle()
+        bundle.version = 3
+        bundle.capabilities = {"object-format": "sha256"}
+        bundle.prerequisites = []
+        bundle.references = {}
+        bundle.pack_data = PackData.from_file(f, object_format=SHA256)
+        self.addCleanup(bundle.close)
+        self.bundle = bundle
+        patcher = patch(
+            "dulwich.bundle_uri.fetch_bundle_uri", return_value=(bundle, None)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, path)
+        self.repo = Repo.init_bare(path)
+        self.addCleanup(self.repo.close)
+
+    def test_empty_repo_changes_format(self) -> None:
+        apply_bundle_uri(self.repo, "https://example.com/a.bundle")
+        self.assertEqual(SHA256, self.repo.object_format)
+        self.assertEqual([self.blob.get_id(SHA256)], list(self.repo.object_store))
+
+    def test_mismatch_in_nonempty_repo(self) -> None:
+        self.repo.object_store.add_object(self.blob)
+        with self.assertRaises(BundleURIError):
+            apply_bundle_uri(self.repo, "https://example.com/a.bundle")
+        self.assertEqual([self.blob.id], list(self.repo.object_store))
+
+    def test_store_bundle_empty_repo_changes_format(self) -> None:
+        store_bundle(self.repo, self.bundle)
+        self.assertEqual(SHA256, self.repo.object_format)
+        self.assertEqual([self.blob.get_id(SHA256)], list(self.repo.object_store))
+
+    def test_store_bundle_mismatch_in_nonempty_repo(self) -> None:
+        self.repo.object_store.add_object(self.blob)
+        with self.assertRaises(BundleURIError):
+            store_bundle(self.repo, self.bundle)
+        self.assertEqual([self.blob.id], list(self.repo.object_store))

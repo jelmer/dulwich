@@ -128,6 +128,29 @@ class TestRefBlock(unittest.TestCase):
         ref_names = [ref.refname for ref in decoded_block.refs]
         self.assertEqual(ref_names, sorted(ref_names))
 
+    def test_decode_value_resembling_restart_table(self):
+        """Test that object ids are not mistaken for the restart table."""
+        for sha in (b"001c" + b"a" * 36, b"a" * 10 + b"00001c" + b"a" * 24):
+            block = RefBlock()
+            block.add_ref(b"refs/heads/develop", REF_VALUE_REF, sha, 0)
+            block.add_ref(b"refs/heads/master", REF_VALUE_REF, b"b" * 40, 0)
+
+            decoded_block = RefBlock.decode(block.encode())
+
+            self.assertEqual(
+                [(b"refs/heads/develop", sha), (b"refs/heads/master", b"b" * 40)],
+                [(ref.refname, ref.value) for ref in decoded_block.refs],
+            )
+
+    def test_decode_invalid_restart_count(self):
+        """Test that a restart table larger than the block is rejected."""
+        block = RefBlock()
+        block.add_ref(b"refs/heads/master", REF_VALUE_REF, b"a" * 40, 0)
+        encoded = bytearray(block.encode())
+        encoded[-30:-28] = b"\xff\xff"
+
+        self.assertRaises(ValueError, RefBlock.decode, bytes(encoded))
+
 
 class TestReftableIO(unittest.TestCase):
     """Test reftable file I/O."""
@@ -161,6 +184,38 @@ class TestReftableIO(unittest.TestCase):
             self.assertIsNotNone(head_ref)
             self.assertEqual(head_ref[0], REF_VALUE_SYMREF)
             self.assertEqual(head_ref[1], b"refs/heads/master")
+
+
+class TestReftableReader(unittest.TestCase):
+    """Test reading ref blocks from a reftable."""
+
+    HEADER = b"REFT" + b"\x01\x00\x10\x00" + b"\x00" * 16
+    FOOTER = b"\x00" * 68
+
+    def _records(self, name):
+        return b"\x00" + bytes([len(name) << 3 | REF_VALUE_REF]) + name + b"\x00"
+
+    def _block(self, name, sha, header_size):
+        records = self._records(name) + bytes.fromhex(sha.decode())
+        body = records + header_size.to_bytes(3, "big") + b"\x00\x01"
+        return b"r" + (header_size + len(body)).to_bytes(3, "big") + body
+
+    def test_multiple_blocks(self):
+        first = self.HEADER + self._block(b"refs/heads/a", b"a" * 40, 28)
+        second = self._block(b"refs/heads/b", b"b" * 40, 4)
+        expected = {
+            b"refs/heads/a": (REF_VALUE_REF, b"a" * 40),
+            b"refs/heads/b": (REF_VALUE_REF, b"b" * 40),
+        }
+        for contents in (first + second, first.ljust(4096, b"\x00") + second):
+            reader = ReftableReader(BytesIO(contents + self.FOOTER))
+            self.assertEqual(expected, reader.all_refs())
+
+    def test_invalid_block_length(self):
+        first = self.HEADER + self._block(b"refs/heads/a", b"a" * 40, 28)
+        for length in (b"\x00\x00\x00", b"\x00\xff\xff"):
+            contents = first + b"r" + length + self.FOOTER
+            self.assertRaises(ValueError, ReftableReader, BytesIO(contents))
 
 
 class TestReftableRefsContainer(unittest.TestCase):

@@ -8,6 +8,10 @@ Overview
 ========
 
 .. include:: ../README.rst
+    :end-before: .. Relative link targets
+
+.. _CONTRIBUTING: contributing.html
+.. _docs/c-git-compatibility.txt: c-git-compatibility.html
 
 Documentation
 =============
@@ -24,6 +28,8 @@ Documentation
     recipes/index
 
     api/index
+
+    contributing
 
 
 Changelog

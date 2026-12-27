@@ -88,7 +88,7 @@ on git being installed. This means that Dulwich and C Git can be used
 interchangeably on the same repository.
 
 For a detailed list of which Git commands and features are supported by Dulwich,
-see `docs/c-git-compatibility.txt <docs/c-git-compatibility.txt>`_.
+see `docs/c-git-compatibility.txt`_.
 
 Further documentation
 ---------------------
@@ -108,7 +108,7 @@ Contributing
 
 For a full list of contributors, see the git logs.
 
-If you'd like to contribute to Dulwich, see the `CONTRIBUTING <CONTRIBUTING.rst>`_
+If you'd like to contribute to Dulwich, see the CONTRIBUTING_
 file and `list of open issues <https://github.com/dulwich/dulwich/issues>`_.
 
 Supported versions of Python
@@ -116,3 +116,8 @@ Supported versions of Python
 
 At the moment, Dulwich supports (and is tested on) CPython 3.11 and later and
 Pypy.
+
+.. Relative link targets; docs/index.txt defines its own.
+
+.. _CONTRIBUTING: CONTRIBUTING.rst
+.. _docs/c-git-compatibility.txt: docs/c-git-compatibility.txt

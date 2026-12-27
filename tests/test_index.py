@@ -65,7 +65,6 @@ from dulwich.index import (
     _ensure_parent_dir_exists,
     _fs_to_tree_path,
     _has_directory_changed,
-    _has_dos_drive_prefix,
     _is_reserved_windows_device_name,
     _tree_to_fs_path,
     apply_stat_refresh,
@@ -76,6 +75,7 @@ from dulwich.index import (
     detect_case_only_renames,
     get_path_element_validator,
     get_unstaged_changes,
+    has_dos_drive_prefix,
     index_entry_from_directory,
     index_entry_from_path,
     index_entry_from_stat,
@@ -2100,30 +2100,30 @@ class TestValidatePathElement(TestCase):
 class TestHasDosDrivePrefix(TestCase):
     def test_bare_drive_letter(self) -> None:
         for name in (b"C:", b"c:", b"D:", b"Z:", b"a:"):
-            self.assertTrue(_has_dos_drive_prefix(name), repr(name))
+            self.assertTrue(has_dos_drive_prefix(name), repr(name))
 
     def test_drive_letter_with_tail(self) -> None:
-        self.assertTrue(_has_dos_drive_prefix(b"C:foo"))
-        self.assertTrue(_has_dos_drive_prefix(b"C:/foo"))
-        self.assertTrue(_has_dos_drive_prefix(b"C:\\foo"))
+        self.assertTrue(has_dos_drive_prefix(b"C:foo"))
+        self.assertTrue(has_dos_drive_prefix(b"C:/foo"))
+        self.assertTrue(has_dos_drive_prefix(b"C:\\foo"))
 
     def test_non_alphabetic_drive(self) -> None:
         # subst allows any ASCII byte as a drive letter.
-        self.assertTrue(_has_dos_drive_prefix(b"1:"))
-        self.assertTrue(_has_dos_drive_prefix(b"!:"))
+        self.assertTrue(has_dos_drive_prefix(b"1:"))
+        self.assertTrue(has_dos_drive_prefix(b"!:"))
 
     def test_high_bit_first_byte_not_treated_as_ascii(self) -> None:
         # C git also handles subst-created Unicode drives; not emulated.
-        self.assertFalse(_has_dos_drive_prefix(b"\xc3\xa9:"))
+        self.assertFalse(has_dos_drive_prefix(b"\xc3\xa9:"))
 
     def test_no_colon(self) -> None:
-        self.assertFalse(_has_dos_drive_prefix(b"C"))
-        self.assertFalse(_has_dos_drive_prefix(b"CD"))
-        self.assertFalse(_has_dos_drive_prefix(b""))
+        self.assertFalse(has_dos_drive_prefix(b"C"))
+        self.assertFalse(has_dos_drive_prefix(b"CD"))
+        self.assertFalse(has_dos_drive_prefix(b""))
 
     def test_colon_not_at_position_one(self) -> None:
-        self.assertFalse(_has_dos_drive_prefix(b":foo"))
-        self.assertFalse(_has_dos_drive_prefix(b"ab:cd"))
+        self.assertFalse(has_dos_drive_prefix(b":foo"))
+        self.assertFalse(has_dos_drive_prefix(b"ab:cd"))
 
 
 class TestValidatePath(TestCase):

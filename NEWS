@@ -46,6 +46,10 @@
    contained the bytes ``00001c`` or started with ``001c``. A batch update
    would then drop those refs permanently. (Jelmer Vernooĳ)
 
+ * Allow file names with colons in ``dulwich archive`` and ``tar_stream``
+   again. NTFS spellings of ``.git``, such as ``.git:foo`` and ``git~1``,
+   are still rejected. (Jelmer Vernooĳ, #2597)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

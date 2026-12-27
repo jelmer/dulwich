@@ -24,6 +24,7 @@
 
 __all__ = ["ChunkedBytesIO", "UnsafeArchivePathError", "tar_stream"]
 
+import os
 import posixpath
 import stat
 import struct
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from .object_store import BaseObjectStore
     from .objects import TreeEntry
 
-from .index import cleanup_mode
+from .index import cleanup_mode, has_dos_drive_prefix, is_ntfs_dotgit
 from .objects import Blob, Tree
 
 
@@ -48,8 +49,8 @@ class UnsafeArchivePathError(ValueError):
     Mirrors git's ``verify_path`` rejection (``error: invalid path``) for tree
     entries whose names would escape the archive root or alias a special
     directory on extraction. Examples include absolute paths, ``..`` or
-    ``.git`` components, embedded backslashes, and NTFS alternate-data-stream
-    separators (``:``).
+    ``.git`` components (including their NTFS spellings) and embedded
+    backslashes.
     """
 
     def __init__(self, path: bytes) -> None:
@@ -61,23 +62,28 @@ class UnsafeArchivePathError(ValueError):
 
 
 # Characters that are never safe in a tree path destined for an archive:
-# NUL terminates C strings, ``\`` is the Windows path separator (and would
-# let a hostile name like ``..\evil.txt`` slip past a POSIX-only split), and
-# ``:`` is the NTFS alternate-data-stream / drive-letter separator.
-_UNSAFE_PATH_CHARS = (b"\x00", b"\\", b":")
+# NUL terminates C strings, and ``\`` is the Windows path separator (and would
+# let a hostile name like ``..\evil.txt`` slip past a POSIX-only split).
+_UNSAFE_PATH_CHARS = (b"\x00", b"\\")
 
 _INVALID_PATH_COMPONENTS = (b".", b"..", b".git", b"")
 
 
-def _is_unsafe_archive_path(path: bytes) -> bool:
+def _is_unsafe_archive_path(
+    path: bytes, *, reject_dos_drive: bool = os.name == "nt"
+) -> bool:
     """Return True if ``path`` should not be emitted into an archive.
 
     Matches the spirit of git's ``verify_path``: absolute paths, ``.``/``..``/
-    ``.git`` components (case-insensitive), embedded NUL bytes, backslashes,
-    and colons are all rejected, regardless of host platform, because the
-    resulting archive may be extracted anywhere.
+    ``.git`` components (case-insensitive, including NTFS short names and
+    alternate data streams), embedded NUL bytes and backslashes are all
+    rejected, regardless of host platform, because the resulting archive may
+    be extracted anywhere. DOS drive prefixes are only rejected on Windows;
+    elsewhere names like ``C:foo`` are ordinary.
     """
     if not path:
+        return True
+    if reject_dos_drive and has_dos_drive_prefix(path):
         return True
     for ch in _UNSAFE_PATH_CHARS:
         if ch in path:
@@ -87,7 +93,7 @@ def _is_unsafe_archive_path(path: bytes) -> bool:
         # spaces are stripped before comparison so ``.git.`` / ``.GIT `` are
         # still recognised as ``.git`` on Windows.
         normalized = component.lower().rstrip(b". ")
-        if normalized in _INVALID_PATH_COMPONENTS:
+        if normalized in _INVALID_PATH_COMPONENTS or is_ntfs_dotgit(component):
             return True
     return False
 

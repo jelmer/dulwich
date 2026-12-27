@@ -3055,7 +3055,17 @@ class MemoryObjectStore(PackCapableObjectStore):
 
     def add_object(self, obj: ShaFile) -> None:
         """Add a single object to this object store."""
-        self._data[obj.id] = obj.copy()
+        from .object_format import DEFAULT_OBJECT_FORMAT
+
+        if self.object_format == DEFAULT_OBJECT_FORMAT:
+            self._data[obj.id] = obj.copy()
+        else:
+            # obj.id is always a SHA-1, and obj may not know its own format.
+            self._data[ObjectID(obj.get_id(self.object_format))] = (
+                ShaFile.from_raw_string(
+                    obj.type_num, obj.as_raw_string(), object_format=self.object_format
+                )
+            )
 
     def add_objects(
         self,

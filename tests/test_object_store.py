@@ -118,6 +118,19 @@ class MemoryObjectStoreTests(ObjectStoreTests, TestCase):
         del self.store[tag.id]
         self.assertEqual(None, self.store._peel_cache.get(tag.id))
 
+    def test_sha256(self) -> None:
+        blob = Blob.from_string(b"contents")
+        tree = Tree()
+        tree.add(b"name", 0o100644, blob.get_id(SHA256))
+        store = MemoryObjectStore(object_format=SHA256)
+        store.add_objects([(blob, None), (tree, None)])
+
+        tree_id = tree.get_id(SHA256)
+        self.assertEqual({blob.get_id(SHA256), tree_id}, set(store))
+        self.assertEqual(
+            [(b"name", 0o100644, blob.get_id(SHA256))], store[tree_id].items()
+        )
+
     def test_add_pack(self) -> None:
         o = MemoryObjectStore()
         f, commit, abort = o.add_pack()

@@ -205,11 +205,18 @@ class CreateRepositoryTests(TestCase):
 
 
 class MemoryRepoTests(TestCase):
+    def test_init_sha256(self) -> None:
+        r = MemoryRepo(object_format=SHA256)
+        self.addCleanup(r.close)
+        self.assertEqual(SHA256, r.object_format)
+        self.assertEqual(SHA256, r.object_store.object_format)
+
     def test_init_bare_sha256(self) -> None:
         blob = objects.Blob.from_string(b"contents")
         r = MemoryRepo.init_bare([blob], {}, object_format="sha256")
         self.addCleanup(r.close)
-        self.assertEqual("sha256", r.object_store.object_format.name)
+        self.assertEqual(SHA256, r.object_format)
+        self.assertEqual(SHA256, r.object_store.object_format)
         self.assertEqual([blob.get_id(SHA256)], list(r.object_store))
 
     def test_set_description(self) -> None:

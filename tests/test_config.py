@@ -156,8 +156,10 @@ class ConfigFileTests(TestCase):
         self.assertEqual(b" bar", cf.get((b"core",), b"foo"))
 
     def test_from_file_with_interrupted_line(self) -> None:
+        # Leading whitespace on the continuation line is part of the value,
+        # matching git-config: `git config` reads this as "bar la".
         cf = self.from_file(b"[core]\nfoo = bar\\\n la\n")
-        self.assertEqual(b"barla", cf.get((b"core",), b"foo"))
+        self.assertEqual(b"bar la", cf.get((b"core",), b"foo"))
 
     def test_from_file_with_boolean_setting(self) -> None:
         cf = self.from_file(b"[core]\nfoo\n")
@@ -291,7 +293,7 @@ class ConfigFileTests(TestCase):
         )
         self.assertEqual(list(cf.sections()), [(b"alias",)])
         self.assertEqual(
-            b'\'!f() { printf \'[git commit -m "%s"]\n\' "$*" && git commit -m "$*"',
+            b'\'!f() {  printf \'[git commit -m "%s"]\n\' "$*" &&  git commit -m "$*"',
             cf.get((b"alias",), b"c"),
         )
 
@@ -326,7 +328,7 @@ who\"
                 {
                     (b"alias",): {
                         b"who": (
-                            b"!who() {git log --no-merges --pretty=format:'%an - "
+                            b"!who() {  git log --no-merges --pretty=format:'%an - "
                             b"%ae' $@ | uniq -c | sort -rn;};who"
                         )
                     }
@@ -378,7 +380,7 @@ who\"
         )
         # The result shows that line continuation occurred
         self.assertEqual(
-            b"C:/Users/testfetch = +refs/heads/*:refs/remotes/origin/*",
+            b"C:/Users/test fetch = +refs/heads/*:refs/remotes/origin/*",
             cf.get((b"remote", b"origin"), b"url"),
         )
 

@@ -1,5 +1,8 @@
 1.2.23	UNRELEASED
 
+ * Preserve leading whitespace on config value continuation lines and
+   turn unquoted tabs in config values into spaces, matching git-config.
+
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
  * Return peeled tags from ``fetch_pack`` over HTTP and over protocol v2,

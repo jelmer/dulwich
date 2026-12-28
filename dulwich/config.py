@@ -814,7 +814,9 @@ def _parse_string(value: bytes) -> bytes:
             if in_quotes:
                 ret.append(c)
             else:
-                whitespace.append(c)
+                # git-config turns each unquoted whitespace character
+                # (including tabs) into a space.
+                whitespace.append(ord(b" "))
         else:
             if whitespace:
                 ret.extend(whitespace)
@@ -1052,8 +1054,8 @@ class ConfigFile(ConfigDict):
         for lineno, line in enumerate(f.readlines()):
             if lineno == 0 and line.startswith(b"\xef\xbb\xbf"):
                 line = line[3:]
-            line = line.lstrip()
             if setting is None:
+                line = line.lstrip()
                 if len(line) > 0 and line[:1] == b"[":
                     section, line = _parse_section_header_line(line)
                     ret._values.setdefault(section)

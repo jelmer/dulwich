@@ -80,6 +80,8 @@ from typing import (
 )
 
 from .file import GitFile, _GitFile
+from .wildmatch import MalformedPattern
+from .wildmatch import translate as translate_wildmatch
 
 ConfigKey = str | bytes | tuple[str | bytes, ...]
 ConfigValue = str | bytes | bool | int
@@ -101,55 +103,43 @@ DEFAULT_MAX_INCLUDE_DEPTH = 10  # Maximum recursion depth for includes
 def _match_gitdir_pattern(
     path: bytes, pattern: bytes, ignorecase: bool = False
 ) -> bool:
-    """Simple gitdir pattern matching for includeIf conditions.
+    """Match a gitdir path against an includeIf gitdir pattern.
 
-    This handles the basic gitdir patterns used in includeIf directives.
+    Git matches these patterns with wildmatch() under WM_PATHNAME, so
+    ``*`` and ``?`` never cross a path separator and only a whole ``**``
+    component matches across directories. In particular a pattern such
+    as ``**/repo`` matches a ``repo`` path component, not a component
+    that merely ends in ``repo`` such as ``not-repo``.
+
+    Args:
+      path: Git directory path to match
+      pattern: Pattern, after Git's includeIf normalization (a leading
+        ``**/`` for relative patterns and a trailing ``**`` for patterns
+        ending in ``/``; see Repo._get_config_condition_matchers)
+      ignorecase: Match case-insensitively (``gitdir/i`` conditions)
+
+    Returns:
+      True if the path matches the pattern. A malformed pattern matches
+      nothing, as in Git.
     """
-    # Convert to strings for easier manipulation
-    path_str = path.decode("utf-8", errors="replace")
-    pattern_str = pattern.decode("utf-8", errors="replace")
-
     # Normalize paths to use forward slashes for consistent matching
-    path_str = path_str.replace("\\", "/")
-    pattern_str = pattern_str.replace("\\", "/")
+    path = path.replace(b"\\", b"/")
+    pattern = pattern.replace(b"\\", b"/")
 
-    if ignorecase:
-        path_str = path_str.lower()
-        pattern_str = pattern_str.lower()
-
-    # Handle the common cases for gitdir patterns
-    if pattern_str.startswith("**/") and pattern_str.endswith("/**"):
-        # Pattern like **/dirname/** should match any path containing dirname
-        dirname = pattern_str[3:-3]  # Remove **/ and /**
-        # Check if path contains the directory name as a path component
-        return ("/" + dirname + "/") in path_str or path_str.endswith("/" + dirname)
-    elif pattern_str.startswith("**/"):
-        # Pattern like **/filename
-        suffix = pattern_str[3:]  # Remove **/
-        return suffix in path_str or path_str.endswith("/" + suffix)
-    elif pattern_str.endswith("/**"):
-        # Pattern like /path/to/dir/** should match /path/to/dir and any subdirectory
-        base_pattern = pattern_str[:-3]  # Remove /**
-        return path_str == base_pattern or path_str.startswith(base_pattern + "/")
-    elif "**" in pattern_str:
-        # Handle patterns with ** in the middle
-        parts = pattern_str.split("**")
-        if len(parts) == 2:
-            prefix, suffix = parts
-            # Path must start with prefix and end with suffix (if any)
-            if prefix and not path_str.startswith(prefix):
-                return False
-            if suffix and not path_str.endswith(suffix):
-                return False
-            return True
-
-    # Direct match or simple glob pattern
-    if "*" in pattern_str or "?" in pattern_str or "[" in pattern_str:
-        import fnmatch
-
-        return fnmatch.fnmatch(path_str, pattern_str)
-    else:
-        return path_str == pattern_str
+    try:
+        regex = translate_wildmatch(pattern)
+    except MalformedPattern:
+        return False
+    flags = re.IGNORECASE if ignorecase else 0
+    if re.fullmatch(regex, path, flags) is not None:
+        return True
+    # Git matches against a git_dir that ends in "/" for bare
+    # repositories, so a pattern for the directory itself written with a
+    # trailing slash (normalized to a trailing "/**") matches it.
+    # Dulwich paths have no trailing slash, so also try with one.
+    return not path.endswith(b"/") and (
+        re.fullmatch(regex, path + b"/", flags) is not None
+    )
 
 
 def match_glob_pattern(value: str, pattern: str) -> bool:

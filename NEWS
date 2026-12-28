@@ -1,5 +1,8 @@
 1.2.23	UNRELEASED
 
+ * Match ``includeIf`` gitdir patterns by path component, as Git does,
+   so ``**/repo`` no longer matches a ``not-repo`` directory. (#2580)
+
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
  * Return peeled tags from ``fetch_pack`` over HTTP and over protocol v2,

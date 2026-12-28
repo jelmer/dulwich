@@ -39,6 +39,7 @@ from dulwich.config import (
     _check_variable_name,
     _escape_value,
     _format_string,
+    _match_gitdir_pattern,
     _parse_string,
     apply_instead_of,
     env_config,
@@ -1608,3 +1609,56 @@ class MatchGlobPatternTests(TestCase):
         # not contain adjacent unbounded quantifiers that backtrack
         # exponentially on non-matching input.
         self.assertFalse(match_glob_pattern("a" * 80, "*" * 50 + "x"))
+
+
+class MatchGitdirPatternTests(TestCase):
+    """Tests for _match_gitdir_pattern (includeIf gitdir conditions).
+
+    Git matches these patterns with wildmatch() under WM_PATHNAME, so
+    wildcards respect path-component boundaries.
+    """
+
+    def test_partial_component_does_not_match(self) -> None:
+        # "repo" is only a suffix of the "not-repo" component.
+        self.assertFalse(_match_gitdir_pattern(b"/tmp/not-repo", b"**/repo"))
+        self.assertTrue(_match_gitdir_pattern(b"/tmp/repo", b"**/repo"))
+
+    def test_wildcard_in_directory_component(self) -> None:
+        self.assertTrue(
+            _match_gitdir_pattern(
+                b"/home/u/workspace-foo/proj/.git", b"**/workspace*/**"
+            )
+        )
+        self.assertFalse(
+            _match_gitdir_pattern(b"/home/u/myworkspace/proj/.git", b"**/workspace*/**")
+        )
+
+    def test_double_star_directory(self) -> None:
+        self.assertTrue(_match_gitdir_pattern(b"/tmp/work/proj/.git", b"**/work/**"))
+        # A bare repository at "work" itself also matches, as in Git,
+        # where the git_dir of a bare repository ends in "/".
+        self.assertTrue(_match_gitdir_pattern(b"/tmp/work", b"**/work/**"))
+        self.assertFalse(
+            _match_gitdir_pattern(b"/tmp/notwork/proj/.git", b"**/work/**")
+        )
+
+    def test_single_star_does_not_cross_slash(self) -> None:
+        self.assertTrue(_match_gitdir_pattern(b"/a/b/c", b"/a/*/c"))
+        self.assertFalse(_match_gitdir_pattern(b"/a/b/d/c", b"/a/*/c"))
+
+    def test_double_star_matches_zero_directories(self) -> None:
+        self.assertTrue(_match_gitdir_pattern(b"/a/c", b"/a/**/c"))
+        self.assertTrue(_match_gitdir_pattern(b"/a/b/c", b"/a/**/c"))
+
+    def test_bracket_expression(self) -> None:
+        self.assertTrue(_match_gitdir_pattern(b"/tmp/repo1", b"**/repo[0-9]"))
+        self.assertFalse(_match_gitdir_pattern(b"/tmp/repo12", b"**/repo[0-9]"))
+
+    def test_malformed_pattern_matches_nothing(self) -> None:
+        self.assertFalse(_match_gitdir_pattern(b"/tmp/repo", b"**/repo["))
+
+    def test_ignorecase(self) -> None:
+        self.assertFalse(_match_gitdir_pattern(b"/tmp/REPO", b"**/repo"))
+        self.assertTrue(
+            _match_gitdir_pattern(b"/tmp/REPO", b"**/repo", ignorecase=True)
+        )

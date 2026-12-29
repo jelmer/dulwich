@@ -2,6 +2,10 @@
 
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
+ * Fix ``write_pack`` and ``write_pack_objects`` ignoring
+   ``delta_window_size`` and always using the default window.
+   (Jelmer Vernooĳ, #2660)
+
  * Return peeled tags from ``fetch_pack`` over HTTP and over protocol v2,
    as ``get_refs`` and the protocol v1 clients already did.
    (Jelmer Vernooĳ)

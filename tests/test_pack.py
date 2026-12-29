@@ -72,6 +72,7 @@ from dulwich.pack import (
     write_pack_index_v2,
     write_pack_index_v3,
     write_pack_object,
+    write_pack_objects,
 )
 from dulwich.tests.utils import (
     build_pack,
@@ -1366,6 +1367,31 @@ class WritePackTests(TestCase):
         self.assertNotEqual(sha_a.digest(), sha_b.digest())
         sha_b.update(f.getvalue()[offset:])
         self.assertEqual(sha_a.digest(), sha_b.digest())
+
+    def test_write_pack_objects_delta_window_size(self) -> None:
+        # Sorted by descending size, the unrelated blob sits between the two
+        # similar ones, so a window of one never sees the useful base.
+        blobs = [
+            Blob.from_string(b"a" * 1001),
+            Blob.from_string(b"x" * 1000),
+            Blob.from_string(b"a" * 999),
+        ]
+
+        def pack_types(delta_window_size: int | None) -> list[int]:
+            f = BytesIO()
+            write_pack_objects(
+                f.write,
+                blobs,
+                DEFAULT_OBJECT_FORMAT,
+                deltify=True,
+                delta_window_size=delta_window_size,
+            )
+            f.seek(0)
+            with PackData.from_file(f, DEFAULT_OBJECT_FORMAT) as data:
+                return [u.pack_type_num for u in data.iter_unpacked()]
+
+        self.assertEqual([Blob.type_num, Blob.type_num, OFS_DELTA], pack_types(None))
+        self.assertEqual([Blob.type_num] * 3, pack_types(1))
 
 
 pack_checksum = hex_to_sha("721980e866af9a5f93ad674144e1459b8ba3e7b7")

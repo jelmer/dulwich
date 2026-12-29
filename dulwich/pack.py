@@ -3975,7 +3975,9 @@ def write_pack_objects(
       compression_level: the zlib compression level to use
     Returns: Dict mapping id -> (offset, crc32 checksum), pack checksum
     """
-    pack_contents_count, pack_contents = pack_objects_to_data(objects, deltify=deltify)
+    pack_contents_count, pack_contents = pack_objects_to_data(
+        objects, deltify=deltify, delta_window_size=delta_window_size
+    )
 
     return write_pack_data(
         write,

@@ -65,6 +65,15 @@
    again. NTFS spellings of ``.git``, such as ``.git:foo`` and ``git~1``,
    are still rejected. (Jelmer Vernooĳ, #2597)
 
+ * SECURITY: Fix signature verification accepting an untrusted OpenPGP or
+   X.509 key when trusted key ids were given, if the signer used a crafted
+   user id or a trusted id happened to end in ``00``. Only affects the
+   ``gpg`` and ``gpgsm`` command-line vendors. (Jelmer Vernooĳ)
+
+ * SECURITY: Reject signatures by expired and revoked keys when verifying
+   with the ``gpg`` or ``gpgsm`` command. ``gpg`` is used if the ``gpg``
+   Python module is not available. (Jelmer Vernooĳ)
+
 1.2.22	2026-11-24
 
  * Fix ``UnicodeDecodeError`` in diffs for paths that aren't valid UTF-8.

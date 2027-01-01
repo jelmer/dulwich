@@ -333,6 +333,7 @@ class KeyIDMatchingTests(unittest.TestCase):
     def _validsig(fpr: str, primary: str | None = None) -> bytes:
         primary = primary or fpr
         return (
+            f"[GNUPG:] GOODSIG {fpr[-16:]} signer\n"
             f"[GNUPG:] VALIDSIG {fpr} 2020-01-01 0 0 4 0 1 8 00 {primary}\n"
         ).encode()
 
@@ -372,6 +373,63 @@ class KeyIDMatchingTests(unittest.TestCase):
         stderr = b"gpgsm: Good signature from CN = DEADBEEF1234\n"
         with self.assertRaises(UntrustedSignature):
             self._run_with_status(vendor, status, stderr=stderr)
+
+    def test_gpg_accepts_primary_key_for_subkey_signature(self) -> None:
+        """Trusting the primary key covers signatures made by its subkeys."""
+        primary = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        subkey = "9999AAAA8888BBBB7777CCCC6666DDDD5555EEEE"
+        vendor = GPGCliSignatureVendor(keyids=[primary])
+        self._run_with_status(vendor, self._validsig(subkey, primary))
+
+    def test_gpg_ignores_status_line_embedded_in_user_id(self) -> None:
+        """Only a newline ends a status line, not other Unicode line breaks."""
+        trusted = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        signer = "9999AAAA8888BBBB7777CCCC6666DDDD5555EEEE"
+        for separator in ("\u2028", "\u2029", "\x85"):
+            with self.subTest(separator=separator):
+                injected = f"{separator}[GNUPG:] VALIDSIG {trusted} x"
+                status = (
+                    f"[GNUPG:] GOODSIG {signer[-16:]} evil{injected}\n".encode()
+                    + self._validsig(signer)
+                )
+                vendor = GPGCliSignatureVendor(keyids=[trusted])
+                with self.assertRaises(UntrustedSignature):
+                    self._run_with_status(vendor, status)
+
+    def test_x509_ignores_signature_class(self) -> None:
+        """gpgsm ends VALIDSIG with the signature class, not a fingerprint."""
+        signer = "DF9A9C2E76745A44C6EA5D202D15A0A6F7368C8A"
+        status = (
+            f"[GNUPG:] GOODSIG {signer} /CN=mallory\n"
+            f"[GNUPG:] VALIDSIG {signer} 2026-12-26 20261226T102046 "
+            "20271226T102046 0 0 1 8 00\n"
+        ).encode()
+        vendor = X509SignatureVendor(keyids=[signer])
+        self._run_with_status(vendor, status)
+
+        vendor = X509SignatureVendor(
+            keyids=["1972EE28BD6537249B49B9F1B2E2848821A2D700"]
+        )
+        with self.assertRaises(UntrustedSignature):
+            self._run_with_status(vendor, status)
+
+    def test_rejects_signature_that_is_not_good(self) -> None:
+        """gpg exits successfully for expired and revoked keys."""
+        fpr = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        good = self._validsig(fpr)
+        for keyword in (b"EXPSIG", b"EXPKEYSIG", b"REVKEYSIG"):
+            status = good.replace(b"GOODSIG", keyword)
+            for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+                for keyids in (None, [fpr]):
+                    with self.subTest(keyword=keyword, cls=cls, keyids=keyids):
+                        with self.assertRaises(BadSignature):
+                            self._run_with_status(cls(keyids=keyids), status)
+
+    def test_rejects_missing_goodsig(self) -> None:
+        """A successful exit without a GOODSIG line is not enough."""
+        for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+            with self.subTest(cls=cls), self.assertRaises(BadSignature):
+                self._run_with_status(cls(), b"")
 
 
 @unittest.skipUnless(

@@ -61,13 +61,57 @@ __all__ = [
 ]
 
 
+def _status_lines(status: bytes) -> list[list[str]]:
+    """Split gpg/gpgsm --status-fd output into the fields of each status line.
+
+    Status lines can contain text from the signer's user ID, in which gpg only
+    escapes ASCII control characters. Lines are therefore split on newlines
+    only, rather than on every Unicode line boundary.
+
+    Args:
+      status: Raw bytes written by gpg/gpgsm to the status file descriptor.
+
+    Returns:
+      List with the keyword and arguments of each status line.
+    """
+    prefix = b"[GNUPG:] "
+    return [
+        line[len(prefix) :].decode("utf-8", errors="replace").split()
+        for line in status.split(b"\n")
+        if line.startswith(prefix)
+    ]
+
+
+def _check_status_good(status: bytes) -> None:
+    """Check that gpg/gpgsm considered every signature to be good.
+
+    The exit status is not enough, since it is also 0 for signatures that
+    have expired or that were made by an expired or revoked key.
+
+    Args:
+      status: Raw bytes written by gpg/gpgsm to the status file descriptor.
+
+    Raises:
+      BadSignature: if there is no good signature, or any that is not good
+    """
+    keywords = {fields[0] for fields in _status_lines(status) if fields}
+    bad = keywords & {"BADSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"}
+    if bad:
+        raise BadSignature(f"Signature verification failed: {', '.join(sorted(bad))}")
+    # Covers structurally malformed output: subprocess exited 0, no recognized
+    # failure keyword, but also no GOODSIG.
+    if "GOODSIG" not in keywords:
+        raise BadSignature("Signature verification failed: no good signature found")
+
+
 def _parse_status_fingerprints(status: bytes) -> list[str]:
     """Extract signing key fingerprints from gpg/gpgsm --status-fd output.
 
     Only the VALIDSIG status line is consulted. Its first argument is the
-    fingerprint of the signing key and its last argument is the primary key
-    fingerprint; both are produced by gpg and are not attacker-controlled,
-    unlike the human-readable "Good signature from <user id>" text on stderr.
+    fingerprint of the signing key and, for gpg, its tenth argument is the
+    primary key fingerprint. gpgsm leaves out the tenth argument. Both are
+    produced by gpg and are not attacker-controlled, unlike the human-readable
+    "Good signature from <user id>" text on stderr.
 
     Args:
       status: Raw bytes written by gpg/gpgsm to the status file descriptor.
@@ -76,14 +120,11 @@ def _parse_status_fingerprints(status: bytes) -> list[str]:
       List of fingerprints found (signing key and primary key).
     """
     fingerprints: list[str] = []
-    prefix = "[GNUPG:] "
-    for line in status.decode("utf-8", errors="replace").splitlines():
-        if not line.startswith(prefix):
-            continue
-        fields = line[len(prefix) :].split()
-        if len(fields) >= 2 and fields[0] == "VALIDSIG":
+    for fields in _status_lines(status):
+        if fields and fields[0] == "VALIDSIG" and len(fields) in (10, 11):
             fingerprints.append(fields[1])
-            fingerprints.append(fields[-1])
+            if len(fields) == 11:
+                fingerprints.append(fields[10])
     return fingerprints
 
 
@@ -492,6 +533,8 @@ class GPGCliSignatureVendor(SignatureSigner, SignatureVerifier):
                     f"GPG signature verification failed: {e.stderr.decode('utf-8', errors='replace')}"
                 ) from e
 
+            _check_status_good(result.stdout)
+
             # If keyids are specified, check that the signature was made by one of them
             if self.keyids:
                 # Read the signing key from gpg's machine-readable status output
@@ -772,6 +815,8 @@ class X509SignatureVendor(SignatureSigner, SignatureVerifier):
                 raise BadSignature(
                     f"X.509 signature verification failed: {e.stderr.decode('utf-8', errors='replace')}"
                 ) from e
+
+            _check_status_good(result.stdout)
 
             # If keyids are specified, check that the signature was made by one of them
             if self.keyids:

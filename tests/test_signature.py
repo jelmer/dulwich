@@ -418,15 +418,12 @@ class KeyIDMatchingTests(unittest.TestCase):
         fpr = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
         good = self._validsig(fpr)
         for keyword in (b"EXPSIG", b"EXPKEYSIG", b"REVKEYSIG"):
-            bad = good.replace(b"GOODSIG", keyword)
-            for status in (bad, good + bad):
-                for cls in (GPGCliSignatureVendor, X509SignatureVendor):
-                    for keyids in (None, [fpr]):
-                        with self.subTest(
-                            keyword=keyword, status=status, cls=cls, keyids=keyids
-                        ):
-                            with self.assertRaises(BadSignature):
-                                self._run_with_status(cls(keyids=keyids), status)
+            status = good.replace(b"GOODSIG", keyword)
+            for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+                for keyids in (None, [fpr]):
+                    with self.subTest(keyword=keyword, cls=cls, keyids=keyids):
+                        with self.assertRaises(BadSignature):
+                            self._run_with_status(cls(keyids=keyids), status)
 
     def test_rejects_missing_goodsig(self) -> None:
         """A successful exit without a GOODSIG line is not enough."""

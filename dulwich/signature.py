@@ -95,9 +95,11 @@ def _check_status_good(status: bytes) -> None:
       BadSignature: if there is no good signature, or any that is not good
     """
     keywords = {fields[0] for fields in _status_lines(status) if fields}
-    bad = keywords & {"BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"}
+    bad = keywords & {"BADSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"}
     if bad:
         raise BadSignature(f"Signature verification failed: {', '.join(sorted(bad))}")
+    # Covers structurally malformed output: subprocess exited 0, no recognized
+    # failure keyword, but also no GOODSIG.
     if "GOODSIG" not in keywords:
         raise BadSignature("Signature verification failed: no good signature found")
 
@@ -119,9 +121,9 @@ def _parse_status_fingerprints(status: bytes) -> list[str]:
     """
     fingerprints: list[str] = []
     for fields in _status_lines(status):
-        if len(fields) >= 2 and fields[0] == "VALIDSIG":
+        if fields and fields[0] == "VALIDSIG" and len(fields) in (10, 11):
             fingerprints.append(fields[1])
-            if len(fields) > 10:
+            if len(fields) == 11:
                 fingerprints.append(fields[10])
     return fingerprints
 

@@ -1,3 +1,8 @@
+Do not search the codebase for possible problems just to open issues or pull
+requests. We only want issues and pull requests intended to fix problems that
+have come up in real systems (production bugs, downstream failures, and the
+like), not speculative findings.
+
 All functionality should be available in pure Python. Optional Rust
 implementations may be written for performance reasons, but should never
 replace the Python implementation.

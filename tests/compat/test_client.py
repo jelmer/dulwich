@@ -125,7 +125,7 @@ class DulwichClientTestBase:
         haves = []
         with repo.Repo(srcpath) as src:
             with open(os.path.join(self.dest, "objects/info/alternates"), "w") as f:
-                f.write(src.object_store.path + "\n")
+                f.write(src.object_store.path.replace("\\", "/") + "\n")
             head = src.refs[b"refs/heads/master"]
             parent = src[head].parents[0]
             # Git lists this one last.

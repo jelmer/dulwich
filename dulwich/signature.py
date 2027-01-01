@@ -188,9 +188,15 @@ class SignatureVerifier:
 
         Args:
           keyids: Optional iterable of trusted key IDs/fingerprints.
-                 If provided, only signatures from these keys will be trusted.
+                 If provided, only signatures from these keys will be trusted;
+                 an empty iterable means that no key is trusted.
+
+        Raises:
+          ValueError: if one of the key IDs is blank
         """
         self.keyids = list(keyids) if keyids is not None else None
+        if self.keyids is not None and not all(k.strip() for k in self.keyids):
+            raise ValueError("Trusted key IDs can not be blank")
 
     @classmethod
     def available(cls) -> bool:
@@ -350,7 +356,7 @@ class GPGSignatureVendor(SignatureSigner, SignatureVerifier):
                                     f"minimum required level {self.min_trust_level}"
                                 )
 
-                if self.keyids:
+                if self.keyids is not None:
                     keys = [ctx.get_key(key) for key in self.keyids]
                     for key in keys:
                         for subkey in key.subkeys:
@@ -493,7 +499,7 @@ class GPGCliSignatureVendor(SignatureSigner, SignatureVerifier):
                 ) from e
 
             # If keyids are specified, check that the signature was made by one of them
-            if self.keyids:
+            if self.keyids is not None:
                 # Read the signing key from gpg's machine-readable status output
                 # (--status-fd) rather than the human-readable stderr. The
                 # VALIDSIG status line carries the signing key fingerprint and
@@ -630,7 +636,7 @@ class PySequoiaSignatureVendor(SignatureSigner, SignatureVerifier):
                 "OpenPGP signature verification failed: no signatures found"
             )
 
-        if self.keyids:
+        if self.keyids is not None:
             signing_keys: list[str] = []
             for valid_sig in result.valid_sigs:
                 signing_keys.extend([valid_sig.signing_key, valid_sig.certificate])
@@ -774,7 +780,7 @@ class X509SignatureVendor(SignatureSigner, SignatureVerifier):
                 ) from e
 
             # If keyids are specified, check that the signature was made by one of them
-            if self.keyids:
+            if self.keyids is not None:
                 # Read the certificate fingerprint from gpgsm's machine-readable
                 # status output (--status-fd) instead of the human-readable
                 # "Good signature from <subject>" line on stderr. The subject DN
@@ -942,10 +948,10 @@ class SSHSigSignatureVendor(SignatureVerifier):
 
         Returns:
           True if any signer principal matches any allowed principal, or if
-          signer_principals is "*" (wildcard)
+          signer_principals is "*" (wildcard) and any principal is allowed
         """
         if signer_principals == "*":
-            return True
+            return bool(allowed_principals)
 
         # Split comma-separated principals
         signer_principal_list = [p.strip() for p in signer_principals.split(",")]
@@ -1160,7 +1166,7 @@ class SSHSigSignatureVendor(SignatureVerifier):
         all_signers = self._load_allowed_signers_file(self.allowed_signers_file)
 
         # Filter by principals if keyids are specified
-        if self.keyids:
+        if self.keyids is not None:
             filtered_signers = [
                 s
                 for s in all_signers

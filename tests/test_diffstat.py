@@ -50,6 +50,25 @@ class ParsePatchTests(unittest.TestCase):
         self.assertEqual(nametypes, [False])  # Not a binary file
         self.assertEqual(counts, [(3, 2)])  # 3 additions, 2 deletions
 
+    def test_no_newline_marker_keeps_later_hunks(self):
+        """The "\\ No newline at end of file" marker must not end the chunk."""
+        diff = [
+            b"diff --git a/file.txt b/file.txt",
+            b"--- a/file.txt",
+            b"+++ b/file.txt",
+            b"@@ -1 +1 @@",
+            b"-old",
+            b"\\ No newline at end of file",
+            b"+new",
+            b"\\ No newline at end of file",
+            b"@@ -10,2 +10,2 @@",
+            b"-x",
+            b"+y",
+            b" context",
+        ]
+        names, nametypes, counts = parse_patch(diff)
+        self.assertEqual(counts, [(2, 2)])
+
     def test_chunk_ending_with_nonstandard_line(self):
         """Test parsing a git diff where a chunk ends with a non-standard line.
 

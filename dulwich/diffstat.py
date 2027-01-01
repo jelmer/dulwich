@@ -115,6 +115,10 @@ def parse_patch(
             added += 1
         elif line.startswith(_GIT_DELETED_START) and in_patch_chunk:
             deleted += 1
+        elif line.startswith(b"\\") and in_patch_chunk:
+            # "\ No newline at end of file" marker: still inside the chunk,
+            # and further hunks of this file may follow.
+            pass
         elif not line.startswith(_GIT_UNCHANGED_START) and in_patch_chunk:
             in_patch_chunk = False
     # handle end of input

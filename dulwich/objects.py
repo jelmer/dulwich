@@ -31,6 +31,7 @@ __all__ = [
     "OBJECT_CLASSES",
     "SIGNATURE_PGP",
     "SIGNATURE_SSH",
+    "SIGNATURE_X509",
     "S_IFGITLINK",
     "S_ISGITLINK",
     "ZERO_SHA",
@@ -163,6 +164,7 @@ _SIGNATURE_MARKERS = (
 # Signature type constants
 SIGNATURE_PGP = b"pgp"
 SIGNATURE_SSH = b"ssh"
+SIGNATURE_X509 = b"x509"
 
 
 # Hex SHA type
@@ -1395,7 +1397,8 @@ class Tag(ShaFile):
 
           - ``payload``: The raw tag data without the signature
           - ``signature``: The signature bytes if present, None otherwise
-          - ``signature_type``: SIGNATURE_PGP for PGP, SIGNATURE_SSH for SSH, None if no signature
+          - ``signature_type``: SIGNATURE_PGP for PGP, SIGNATURE_SSH for SSH,
+            SIGNATURE_X509 for X.509, None if no signature
 
         Raises:
           ObjectFormatException: If signature has unknown format
@@ -1405,15 +1408,22 @@ class Tag(ShaFile):
 
         payload = self.raw_without_sig()
 
-        # Determine signature type
-        if self._signature.startswith(_PGP_SIGNATURE_MARKERS):
-            sig_type = SIGNATURE_PGP
-        elif self._signature.startswith(BEGIN_SSH_SIGNATURE):
-            sig_type = SIGNATURE_SSH
-        else:
-            raise ObjectFormatException("Unknown signature format")
+        return payload, self._signature, _signature_type(self._signature)
 
-        return payload, self._signature, sig_type
+
+def _signature_type(signature: bytes) -> bytes:
+    """Determine the signature type from the armor header of a signature.
+
+    Raises:
+      ObjectFormatException: If signature has unknown format
+    """
+    if signature.startswith(_PGP_SIGNATURE_MARKERS):
+        return SIGNATURE_PGP
+    if signature.startswith(BEGIN_SSH_SIGNATURE):
+        return SIGNATURE_SSH
+    if signature.startswith(BEGIN_X509_SIGNATURE):
+        return SIGNATURE_X509
+    raise ObjectFormatException("Unknown signature format")
 
 
 class TreeEntry(NamedTuple):
@@ -2258,7 +2268,8 @@ class Commit(ShaFile):
 
           - ``payload``: The raw commit data without the signature
           - ``signature``: The signature bytes if present, None otherwise
-          - ``signature_type``: SIGNATURE_PGP for PGP, SIGNATURE_SSH for SSH, None if no signature
+          - ``signature_type``: SIGNATURE_PGP for PGP, SIGNATURE_SSH for SSH,
+            SIGNATURE_X509 for X.509, None if no signature
 
         Raises:
           ObjectFormatException: If signature has unknown format
@@ -2268,15 +2279,7 @@ class Commit(ShaFile):
 
         payload = self.raw_without_sig()
 
-        # Determine signature type
-        if self._gpgsig.startswith(_PGP_SIGNATURE_MARKERS):
-            sig_type = SIGNATURE_PGP
-        elif self._gpgsig.startswith(BEGIN_SSH_SIGNATURE):
-            sig_type = SIGNATURE_SSH
-        else:
-            raise ObjectFormatException("Unknown signature format")
-
-        return payload, self._gpgsig, sig_type
+        return payload, self._gpgsig, _signature_type(self._gpgsig)
 
     def _serialize(self) -> list[bytes]:
         headers = []

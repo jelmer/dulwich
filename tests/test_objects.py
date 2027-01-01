@@ -36,6 +36,7 @@ from dulwich.objects import (
     MAX_TIME,
     SIGNATURE_PGP,
     SIGNATURE_SSH,
+    SIGNATURE_X509,
     ZERO_SHA,
     Blob,
     Commit,
@@ -1026,6 +1027,19 @@ ZTpDKBGsVP6ydcKdZxAvJlUAAAAEZmlsZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtz
         self.assertEqual(signature, ssh_sig)
         self.assertEqual(sig_type, SIGNATURE_SSH)
 
+    def test_commit_extract_signature_x509(self) -> None:
+        sig = b"-----BEGIN SIGNED MESSAGE-----\nsig\n-----END SIGNED MESSAGE-----"
+        c = Commit()
+        c.tree = b"d80c186a03f423a81b39df39dc87fd269736ca86"
+        c.author = c.committer = b"Test User <test@example.com>"
+        c.commit_time = c.author_time = 1234567890
+        c.commit_timezone = c.author_timezone = 0
+        c.message = b"Test commit with X.509 signature\n"
+        payload = c.as_raw_string()
+        c.gpgsig = sig
+
+        self.assertEqual((payload, sig, SIGNATURE_X509), c.extract_signature())
+
     def test_commit_extract_signature_none(self) -> None:
         c = Commit()
         c.tree = b"d80c186a03f423a81b39df39dc87fd269736ca86"
@@ -1916,9 +1930,11 @@ class TagParseTests(ShaFileCheckTests):
     def test_x509_signature_split_from_message(self) -> None:
         message = b"Tag message\n"
         sig = b"-----BEGIN SIGNED MESSAGE-----\nsig\n-----END SIGNED MESSAGE-----\n"
-        tag = Tag.from_string(self.make_tag_text(message=message) + sig)
+        text = self.make_tag_text(message=message)
+        tag = Tag.from_string(text + sig)
         self.assertEqual(message, tag.message)
         self.assertEqual(sig, tag.signature)
+        self.assertEqual((text, sig, SIGNATURE_X509), tag.extract_signature())
 
     def test_tree_copy_after_update(self) -> None:
         """Check Tree.id is correctly updated when the tree is copied after updated."""

@@ -39,6 +39,7 @@ from dulwich.signature import (
     GPGCliSignatureVendor,
     GPGSignatureVendor,
     PySequoiaSignatureVendor,
+    SignatureVerifier,
     SSHCliSignatureVendor,
     SSHSigSignatureVendor,
     UntrustedSignature,
@@ -161,6 +162,14 @@ class GPGSignatureVendorTests(unittest.TestCase):
 
         with self.assertRaises(BadSignature):
             vendor.verify(test_data, invalid_signature)
+
+    def test_empty_keyids_trusts_nobody(self) -> None:
+        """An empty list of trusted keys is not the same as no restriction."""
+        result = mock.Mock(signatures=[mock.Mock(fpr="AAAA1111")])
+        with mock.patch.object(gpg.Context, "verify", return_value=(None, result)):
+            GPGSignatureVendor().verify(b"data", b"signature")
+            with self.assertRaises(UntrustedSignature):
+                GPGSignatureVendor(keyids=[]).verify(b"data", b"signature")
 
     def test_sign_with_keyid(self) -> None:
         """Test signing with a specific key ID.
@@ -349,6 +358,25 @@ class KeyIDMatchingTests(unittest.TestCase):
         vendor = GPGCliSignatureVendor(keyids=[fpr[-16:]])
         # Should not raise.
         self._run_with_status(vendor, self._validsig(fpr))
+
+    def test_empty_keyids_trusts_nobody(self) -> None:
+        """An empty list of trusted keys is not the same as no restriction."""
+        status = self._validsig("AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555")
+        for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+            with self.subTest(cls=cls):
+                self._run_with_status(cls(), status)
+                with self.assertRaises(UntrustedSignature):
+                    self._run_with_status(cls(keyids=[]), status)
+
+    def test_blank_keyid_rejected(self) -> None:
+        """A blank key ID would be a suffix of every fingerprint.
+
+        The check is in SignatureVerifier.__init__, so it applies to every
+        subclass.
+        """
+        for keyid in ("", " "):
+            with self.subTest(keyid=keyid), self.assertRaises(ValueError):
+                SignatureVerifier(keyids=[keyid])
 
     def test_gpg_ignores_spoofed_user_id_on_stderr(self) -> None:
         """A trusted id echoed in the signer-controlled user id is not trusted."""
@@ -602,6 +630,26 @@ class SSHSigSignatureVendorTests(unittest.TestCase):
         with self.assertRaises(UntrustedSignature) as cm:
             vendor.verify(b"test data", b"fake signature")
         self.assertIn("allowedSignersFile", str(cm.exception))
+
+    def test_empty_keyids_trusts_nobody(self) -> None:
+        """An empty list of principals is not the same as no restriction."""
+        public_key = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9ok"
+            "Wi0dh2l9GKJl"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            allowed_signers = os.path.join(tmpdir, "allowed_signers")
+            for principal in ("alice@example.com", "*"):
+                with open(allowed_signers, "w") as f:
+                    f.write(f"{principal} {public_key}\n")
+                vendor = SSHSigSignatureVendor(
+                    allowed_signers_file=allowed_signers, keyids=[]
+                )
+                with self.subTest(principal=principal):
+                    with self.assertRaisesRegex(
+                        UntrustedSignature, "^No keys found for principals: $"
+                    ):
+                        vendor.verify(b"data", b"signature")
 
     def test_config_parsing(self) -> None:
         """Test parsing SSH config options."""

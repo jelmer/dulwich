@@ -58,6 +58,10 @@
    capability was ignored when reading or fetching from a bundle and not
    written when creating one. (Jelmer Vernooĳ, #2640)
 
+ * SECURITY: An empty ``keyids`` list now trusts no keys rather than all of
+   them when verifying signatures, and blank key ids raise ``ValueError``.
+   (Jelmer Vernooĳ)
+
  * Fix ``MemoryObjectStore`` and ``MemoryRepo.init_bare`` storing objects
    under their SHA-1 id when using SHA-256. (Jelmer Vernooĳ)
 

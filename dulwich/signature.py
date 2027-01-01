@@ -1548,10 +1548,9 @@ def detect_signature_format(signature: bytes) -> str:
     if signature.startswith(b"-----BEGIN PGP SIGNATURE-----"):
         return SIGNATURE_FORMAT_OPENPGP
 
-    # X.509 signatures (S/MIME format)
-    if signature.startswith(
-        (b"-----BEGIN SIGNED MESSAGE-----", b"-----BEGIN PKCS7-----")
-    ):
+    # X.509 signatures: gpgsm (and C git's gpg-interface) emit -----BEGIN
+    # SIGNED MESSAGE----- for detached CMS SignedData.
+    if signature.startswith(b"-----BEGIN SIGNED MESSAGE-----"):
         return SIGNATURE_FORMAT_X509
 
     raise ValueError("Unable to detect signature format")

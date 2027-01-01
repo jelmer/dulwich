@@ -82,6 +82,26 @@ def _status_lines(status: bytes) -> list[list[str]]:
     ]
 
 
+def _check_status_good(status: bytes) -> None:
+    """Check that gpg/gpgsm considered every signature to be good.
+
+    The exit status is not enough, since it is also 0 for signatures that
+    have expired or that were made by an expired or revoked key.
+
+    Args:
+      status: Raw bytes written by gpg/gpgsm to the status file descriptor.
+
+    Raises:
+      BadSignature: if there is no good signature, or any that is not good
+    """
+    keywords = {fields[0] for fields in _status_lines(status) if fields}
+    bad = keywords & {"BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"}
+    if bad:
+        raise BadSignature(f"Signature verification failed: {', '.join(sorted(bad))}")
+    if "GOODSIG" not in keywords:
+        raise BadSignature("Signature verification failed: no good signature found")
+
+
 def _parse_status_fingerprints(status: bytes) -> list[str]:
     """Extract signing key fingerprints from gpg/gpgsm --status-fd output.
 
@@ -511,6 +531,8 @@ class GPGCliSignatureVendor(SignatureSigner, SignatureVerifier):
                     f"GPG signature verification failed: {e.stderr.decode('utf-8', errors='replace')}"
                 ) from e
 
+            _check_status_good(result.stdout)
+
             # If keyids are specified, check that the signature was made by one of them
             if self.keyids:
                 # Read the signing key from gpg's machine-readable status output
@@ -791,6 +813,8 @@ class X509SignatureVendor(SignatureSigner, SignatureVerifier):
                 raise BadSignature(
                     f"X.509 signature verification failed: {e.stderr.decode('utf-8', errors='replace')}"
                 ) from e
+
+            _check_status_good(result.stdout)
 
             # If keyids are specified, check that the signature was made by one of them
             if self.keyids:

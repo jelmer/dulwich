@@ -333,6 +333,7 @@ class KeyIDMatchingTests(unittest.TestCase):
     def _validsig(fpr: str, primary: str | None = None) -> bytes:
         primary = primary or fpr
         return (
+            f"[GNUPG:] GOODSIG {fpr[-16:]} signer\n"
             f"[GNUPG:] VALIDSIG {fpr} 2020-01-01 0 0 4 0 1 8 00 {primary}\n"
         ).encode()
 
@@ -411,6 +412,27 @@ class KeyIDMatchingTests(unittest.TestCase):
         )
         with self.assertRaises(UntrustedSignature):
             self._run_with_status(vendor, status)
+
+    def test_rejects_signature_that_is_not_good(self) -> None:
+        """gpg exits successfully for expired and revoked keys."""
+        fpr = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        good = self._validsig(fpr)
+        for keyword in (b"EXPSIG", b"EXPKEYSIG", b"REVKEYSIG"):
+            bad = good.replace(b"GOODSIG", keyword)
+            for status in (bad, good + bad):
+                for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+                    for keyids in (None, [fpr]):
+                        with self.subTest(
+                            keyword=keyword, status=status, cls=cls, keyids=keyids
+                        ):
+                            with self.assertRaises(BadSignature):
+                                self._run_with_status(cls(keyids=keyids), status)
+
+    def test_rejects_missing_goodsig(self) -> None:
+        """A successful exit without a GOODSIG line is not enough."""
+        for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+            with self.subTest(cls=cls), self.assertRaises(BadSignature):
+                self._run_with_status(cls(), b"")
 
 
 @unittest.skipUnless(

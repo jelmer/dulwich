@@ -979,15 +979,17 @@ class DetectSignatureFormatTests(unittest.TestCase):
         pgp_sig = b"-----BEGIN PGP SIGNATURE-----\nfoo\n-----END PGP SIGNATURE-----"
         self.assertEqual(detect_signature_format(pgp_sig), SIGNATURE_FORMAT_OPENPGP)
 
-    def test_detect_x509_signature_pkcs7(self) -> None:
-        """Test detecting X.509 PKCS7 signature format."""
-        x509_sig = b"-----BEGIN PKCS7-----\nfoo\n-----END PKCS7-----"
-        self.assertEqual(detect_signature_format(x509_sig), SIGNATURE_FORMAT_X509)
-
     def test_detect_x509_signature_signed_message(self) -> None:
         """Test detecting X.509 signed message format."""
         x509_sig = b"-----BEGIN SIGNED MESSAGE-----\nfoo\n-----END SIGNED MESSAGE-----"
         self.assertEqual(detect_signature_format(x509_sig), SIGNATURE_FORMAT_X509)
+
+    def test_detect_pkcs7_not_recognised(self) -> None:
+        """PKCS7 armor is not what gpgsm emits, so it is not recognised."""
+        with self.assertRaises(ValueError):
+            detect_signature_format(
+                b"-----BEGIN PKCS7-----\nfoo\n-----END PKCS7-----"
+            )
 
     def test_unknown_signature_format(self) -> None:
         """Test that unknown format raises ValueError."""
@@ -1013,7 +1015,7 @@ class GetSignatureVendorForSignatureTests(unittest.TestCase):
 
     def test_get_vendor_for_x509_signature(self) -> None:
         """Test getting vendor for X.509 signature."""
-        x509_sig = b"-----BEGIN PKCS7-----\nfoo\n-----END PKCS7-----"
+        x509_sig = b"-----BEGIN SIGNED MESSAGE-----\nfoo\n-----END SIGNED MESSAGE-----"
         vendor = get_signature_vendor_for_signature(x509_sig)
         self.assertIsInstance(vendor, X509SignatureVendor)
 

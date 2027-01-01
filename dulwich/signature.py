@@ -551,7 +551,8 @@ class PySequoiaSignatureVendor(SignatureSigner, SignatureVerifier):
         SignatureVerifier.__init__(self, keyids)
         self.secret_keys = list(secret_keys)
         self.certs = list(certs) + [
-            tsk.extract_certificate() for tsk in self.secret_keys
+            tsk.extract_certificate()  # type: ignore[attr-defined, unused-ignore]
+            for tsk in self.secret_keys
         ]
         self.password = password
 
@@ -591,7 +592,10 @@ class PySequoiaSignatureVendor(SignatureSigner, SignatureVerifier):
             tsk = self.secret_keys[0]
         else:
             for tsk in self.secret_keys:
-                if _keyid_matches(tsk.extract_certificate().fingerprint, keyid):
+                if _keyid_matches(
+                    tsk.extract_certificate().fingerprint,  # type: ignore[attr-defined, unused-ignore]
+                    keyid,
+                ):
                     break
             else:
                 raise ValueError(f"No secret key available for {keyid}")

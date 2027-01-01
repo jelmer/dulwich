@@ -3208,6 +3208,68 @@ class RevParseCommandTest(DulwichCliTestCase):
         expected_sha = rev_parse(self.repo_path, b"HEAD")
         self.assertEqual(sha, expected_sha.decode("utf-8"))
 
+    def test_rev_parse_short_sha(self):
+        """Test rev-parse with an abbreviated object id."""
+        # Create a commit
+        test_file = os.path.join(self.repo_path, "test.txt")
+        with open(test_file, "wb") as f:
+            f.write(b"test content\n")
+        self._run_cli("add", "test.txt")
+        self._run_cli("commit", "-m", "Test commit")
+
+        full_sha = rev_parse(self.repo_path, b"HEAD").decode("utf-8")
+        result, stdout, _stderr = self._run_cli("rev-parse", full_sha[:8])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.strip(), full_sha)
+
+    def _commit_file_in_subdir(self) -> Commit:
+        """Commit subdir/test.txt and return the resulting commit."""
+        os.makedirs(os.path.join(self.repo_path, "subdir"))
+        test_file = os.path.join(self.repo_path, "subdir", "test.txt")
+        with open(test_file, "wb") as f:
+            f.write(b"test content\n")
+        self._run_cli("add", "subdir/test.txt")
+        self._run_cli("commit", "-m", "Test commit")
+        with Repo(self.repo_path) as repo:
+            commit = repo[repo.head()]
+            assert isinstance(commit, Commit)
+            return commit
+
+    def test_rev_parse_tree(self):
+        """Test rev-parse resolves tree objects, not only commits."""
+        commit = self._commit_file_in_subdir()
+        with Repo(self.repo_path) as repo:
+            _mode, subdir_sha = repo[commit.tree][b"subdir"]
+            self.assertIsInstance(repo[subdir_sha], Tree)
+        root_tree = commit.tree.decode("ascii")
+        subdir_tree = subdir_sha.decode("ascii")
+
+        for rev, expected in [
+            (root_tree, root_tree),
+            (root_tree[:8], root_tree),
+            ("HEAD:", root_tree),
+            ("HEAD:subdir", subdir_tree),
+        ]:
+            with self.subTest(rev=rev):
+                result, stdout, _stderr = self._run_cli("rev-parse", rev)
+                self.assertEqual(result, 0)
+                self.assertEqual(stdout.strip(), expected)
+
+    def test_rev_parse_blob(self):
+        """Test rev-parse resolves blob objects, not only commits."""
+        commit = self._commit_file_in_subdir()
+        with Repo(self.repo_path) as repo:
+            _mode, subdir_sha = repo[commit.tree][b"subdir"]
+            _mode, blob_sha = repo[subdir_sha][b"test.txt"]
+            self.assertIsInstance(repo[blob_sha], Blob)
+        blob = blob_sha.decode("ascii")
+
+        for rev in [blob, blob[:8], "HEAD:subdir/test.txt"]:
+            with self.subTest(rev=rev):
+                result, stdout, _stderr = self._run_cli("rev-parse", rev)
+                self.assertEqual(result, 0)
+                self.assertEqual(stdout.strip(), blob)
+
     def test_rev_parse_verify(self):
         """Test rev-parse with --verify flag."""
         # Create a commit

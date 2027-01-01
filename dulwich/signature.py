@@ -61,13 +61,35 @@ __all__ = [
 ]
 
 
+def _status_lines(status: bytes) -> list[list[str]]:
+    """Split gpg/gpgsm --status-fd output into the fields of each status line.
+
+    Status lines can contain text from the signer's user ID, in which gpg only
+    escapes ASCII control characters. Lines are therefore split on newlines
+    only, rather than on every Unicode line boundary.
+
+    Args:
+      status: Raw bytes written by gpg/gpgsm to the status file descriptor.
+
+    Returns:
+      List with the keyword and arguments of each status line.
+    """
+    prefix = b"[GNUPG:] "
+    return [
+        line[len(prefix) :].decode("utf-8", errors="replace").split()
+        for line in status.split(b"\n")
+        if line.startswith(prefix)
+    ]
+
+
 def _parse_status_fingerprints(status: bytes) -> list[str]:
     """Extract signing key fingerprints from gpg/gpgsm --status-fd output.
 
     Only the VALIDSIG status line is consulted. Its first argument is the
-    fingerprint of the signing key and its last argument is the primary key
-    fingerprint; both are produced by gpg and are not attacker-controlled,
-    unlike the human-readable "Good signature from <user id>" text on stderr.
+    fingerprint of the signing key and, for gpg, its tenth argument is the
+    primary key fingerprint. gpgsm leaves out the tenth argument. Both are
+    produced by gpg and are not attacker-controlled, unlike the human-readable
+    "Good signature from <user id>" text on stderr.
 
     Args:
       status: Raw bytes written by gpg/gpgsm to the status file descriptor.
@@ -76,14 +98,11 @@ def _parse_status_fingerprints(status: bytes) -> list[str]:
       List of fingerprints found (signing key and primary key).
     """
     fingerprints: list[str] = []
-    prefix = "[GNUPG:] "
-    for line in status.decode("utf-8", errors="replace").splitlines():
-        if not line.startswith(prefix):
-            continue
-        fields = line[len(prefix) :].split()
+    for fields in _status_lines(status):
         if len(fields) >= 2 and fields[0] == "VALIDSIG":
             fingerprints.append(fields[1])
-            fingerprints.append(fields[-1])
+            if len(fields) > 10:
+                fingerprints.append(fields[10])
     return fingerprints
 
 

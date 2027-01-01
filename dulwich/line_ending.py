@@ -216,9 +216,9 @@ def read_eol_config(config: "Config | None") -> tuple[str, bytes, bytes]:
         safecrlf = b"false"
     else:
         safecrlf = (
-            safecrlf_raw
+            safecrlf_raw.lower()
             if isinstance(safecrlf_raw, bytes)
-            else safecrlf_raw.encode("utf-8")
+            else str(safecrlf_raw).lower().encode("utf-8")
         )
 
     return core_eol, autocrlf, safecrlf

@@ -600,6 +600,13 @@ class LineEndingFilterFromConfigTests(TestCase):
         self.assertIsNone(filter.smudge_conversion)
         self.assertEqual(filter.safecrlf, b"warn")
 
+    def test_from_config_safecrlf_case_insensitive(self) -> None:
+        """core.safecrlf values are case-insensitive, like git's booleans."""
+        for value, expected in [(b"True", b"true"), (b"WARN", b"warn"), (b"False", b"false")]:
+            config = ConfigDict()
+            config.set(b"core", b"safecrlf", value)
+            self.assertEqual(read_eol_config(config)[2], expected)
+
     def test_from_config_text_attr_overrides(self) -> None:
         """Test that for_text_attr=True always normalizes on checkin."""
         config = ConfigDict()

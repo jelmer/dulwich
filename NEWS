@@ -57,6 +57,9 @@
    contained the bytes ``00001c`` or started with ``001c``. A batch update
    would then drop those refs permanently. (Jelmer Vernooĳ)
 
+ * SECURITY: ``verify_commit`` and ``verify_tag`` now raise
+   ``UntrustedSignature`` for unsigned objects. (Jelmer Vernooĳ)
+
  * Support bundles for SHA-256 repositories. The ``object-format``
    capability was ignored when reading or fetching from a bundle and not
    written when creating one. (Jelmer Vernooĳ, #2640)

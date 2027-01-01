@@ -3112,9 +3112,9 @@ def verify_commit(
         that the commit has a valid signature.
 
     Raises:
-      gpg.errors.BadSignatures: if GPG signature verification fails
-      gpg.errors.MissingSignatures: if commit was not signed by a key
-        specified in keyids
+      BadSignature: if signature verification fails
+      UntrustedSignature: if the commit is not signed, or was not signed by a
+        key specified in keyids
     """
     from dulwich.signature import (
         UntrustedSignature,
@@ -3125,13 +3125,7 @@ def verify_commit(
         commit = parse_commit(r, committish)
         payload, signature, _sig_type = commit.extract_signature()
         if signature is None:
-            if keyids:
-                raise UntrustedSignature(
-                    "commit is not signed by any of the trusted keys: "
-                    "no signature present",
-                    trusted_keys=list(keyids),
-                )
-            return
+            raise UntrustedSignature("commit is not signed", trusted_keys=keyids)
 
         vendor = get_signature_vendor_for_signature(
             signature, config=r.get_config_stack(), keyids=keyids

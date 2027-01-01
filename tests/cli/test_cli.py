@@ -1193,6 +1193,12 @@ class VerifyCommitCommandTest(DulwichCliTestCase):
             mock_verify.assert_called_once_with(None, "HEAD")
             self.assertIn("Good signature", stdout)
 
+    def test_verify_commit_unsigned(self):
+        porcelain.commit(self.repo_path, message=b"Initial")
+        result, stdout, _stderr = self._run_cli("verify-commit", "HEAD")
+        self.assertEqual(1, result)
+        self.assertEqual("", stdout)
+
     def test_verify_commit_multiple(self):
         # Create multiple commits
         test_file = os.path.join(self.repo_path, "test.txt")
@@ -1248,6 +1254,15 @@ class VerifyTagCommandTest(DulwichCliTestCase):
             _result, stdout, _stderr = self._run_cli("verify-tag", "v1.0")
             mock_verify.assert_called_once_with(None, "v1.0")
             self.assertIn("Good signature", stdout)
+
+    def test_verify_tag_unsigned(self):
+        porcelain.commit(self.repo_path, message=b"Initial")
+        porcelain.tag_create(
+            self.repo_path, b"v1.0", message=b"Version 1.0", annotated=True
+        )
+        result, stdout, _stderr = self._run_cli("verify-tag", "v1.0")
+        self.assertEqual(1, result)
+        self.assertEqual("", stdout)
 
     def test_verify_tag_multiple(self):
         # Create initial commit

@@ -1074,7 +1074,7 @@ class VerifyCommitTests(PorcelainGpgTestCase):
         )
 
     def test_verify_commit_unsigned(self) -> None:
-        """Test that verifying an unsigned commit succeeds (no signature to verify)."""
+        """Test that verifying an unsigned commit fails."""
         _c1, _c2, c3 = build_commit_graph(
             self.repo.object_store, [[1], [2, 1], [3, 1, 2]]
         )
@@ -1088,8 +1088,15 @@ class VerifyCommitTests(PorcelainGpgTestCase):
             sign=False,
         )
 
-        # Verify should not raise for unsigned commits
-        porcelain.verify_commit(self.repo.path, sha)
+        for keyids in (None, []):
+            with self.subTest(keyids=keyids):
+                self.assertRaises(
+                    UntrustedSignature,
+                    porcelain.verify_commit,
+                    self.repo.path,
+                    sha,
+                    keyids=keyids,
+                )
 
     def test_verify_commit_unsigned_with_keyids(self) -> None:
         """Test that an unsigned commit is rejected when trusted keyids are required."""
@@ -1178,7 +1185,7 @@ class VerifyTagTests(PorcelainGpgTestCase):
         )
 
     def test_verify_tag_unsigned(self) -> None:
-        """Test that verifying an unsigned tag succeeds (no signature to verify)."""
+        """Test that verifying an unsigned tag fails."""
         _c1, _c2, c3 = build_commit_graph(
             self.repo.object_store, [[1], [2, 1], [3, 1, 2]]
         )
@@ -1193,8 +1200,15 @@ class VerifyTagTests(PorcelainGpgTestCase):
             sign=False,
         )
 
-        # Verify should not raise for unsigned tags
-        porcelain.verify_tag(self.repo.path, b"unsigned-tag")
+        for keyids in (None, []):
+            with self.subTest(keyids=keyids):
+                self.assertRaises(
+                    UntrustedSignature,
+                    porcelain.verify_tag,
+                    self.repo.path,
+                    b"unsigned-tag",
+                    keyids=keyids,
+                )
 
     def test_verify_tag_unsigned_with_keyids(self) -> None:
         """Test that an unsigned tag is rejected when trusted keyids are required."""

@@ -5922,6 +5922,22 @@ class SwitchTests(PorcelainTestCase):
         )
         porcelain.branch_create(self.repo, "dev")
 
+    def test_switch_prefers_branch_over_tag(self) -> None:
+        branch_commit, path = _commit_file_with_content(self.repo, "foo", "branch")
+        porcelain.branch_create(self.repo, "release")
+        tag_commit, _ = _commit_file_with_content(self.repo, "foo", "tag")
+        porcelain.tag_create(self.repo, "release", objectish=tag_commit)
+        _commit_file_with_content(self.repo, "foo", "start")
+
+        porcelain.switch(self.repo, "release")
+
+        self.assertEqual(b"ref: refs/heads/release", self.repo.refs.read_ref(b"HEAD"))
+        self.assertEqual(branch_commit, self.repo.head())
+        entry = self.repo.open_index()[b"foo"]
+        self.assertIsInstance(entry, IndexEntry)
+        self.assertEqual(Blob.from_string(b"branch").id, entry.sha)
+        self.assertEqual(b"branch", Path(path).read_bytes())
+
     def test_switch_to_existing_branch(self) -> None:
         self.assertEqual(b"master", porcelain.active_branch(self.repo))
         porcelain.switch(self.repo, "dev")
@@ -6081,6 +6097,22 @@ class GeneralCheckoutTests(PorcelainTestCase):
         )
         # Create a tag
         porcelain.tag_create(self.repo, "v1.0", objectish=self._sha1)
+
+    def test_checkout_prefers_branch_over_tag(self) -> None:
+        branch_commit, path = _commit_file_with_content(self.repo, "foo", "branch")
+        porcelain.branch_create(self.repo, "release")
+        tag_commit, _ = _commit_file_with_content(self.repo, "foo", "tag")
+        porcelain.tag_create(self.repo, "release", objectish=tag_commit)
+        _commit_file_with_content(self.repo, "foo", "start")
+
+        porcelain.checkout(self.repo, "release")
+
+        self.assertEqual(b"ref: refs/heads/release", self.repo.refs.read_ref(b"HEAD"))
+        self.assertEqual(branch_commit, self.repo.head())
+        entry = self.repo.open_index()[b"foo"]
+        self.assertIsInstance(entry, IndexEntry)
+        self.assertEqual(Blob.from_string(b"branch").id, entry.sha)
+        self.assertEqual(b"branch", Path(path).read_bytes())
 
     def test_checkout_branch(self) -> None:
         """Test checking out a branch."""

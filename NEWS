@@ -1,5 +1,8 @@
 1.2.23	UNRELEASED
 
+ * Fix checkout and switch using a tag's tree when selecting a local branch
+   with the same name. (#2662)
+
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
  * Fix ``write_pack`` and ``write_pack_objects`` ignoring

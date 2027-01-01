@@ -108,7 +108,7 @@ class ParseGitAttributesTests(TestCase):
         self.assertEqual(len(attrs), 1)
         pattern, attributes = attrs[0]
         self.assertEqual(pattern, b"*.jpg")
-        self.assertEqual(attributes, {b"text": False, b"diff": False, b"binary": True})
+        self.assertEqual(attributes, {b"text": False, b"diff": False, b"binary": True, b"merge": False})
 
     def test_parse_attributes_with_values(self):
         """Test parsing attributes with values."""
@@ -138,7 +138,7 @@ class ParseGitAttributesTests(TestCase):
         # Second pattern
         pattern, attributes = attrs[1]
         self.assertEqual(pattern, b"*.jpg")
-        self.assertEqual(attributes, {b"text": False, b"binary": True})
+        self.assertEqual(attributes, {b"text": False, b"binary": True, b"diff": False, b"merge": False})
 
         # Third pattern
         pattern, attributes = attrs[2]
@@ -412,6 +412,44 @@ class MatchPathTests(TestCase):
         self.assertNotIn(b"text", attrs)
 
 
+class MacroAttributeTests(TestCase):
+    """Test macro attribute expansion."""
+
+    def test_builtin_binary_macro(self):
+        entries = list(parse_git_attributes(BytesIO(b"*.bin binary\n")))
+        self.assertEqual(
+            entries,
+            [
+                (
+                    b"*.bin",
+                    {
+                        b"binary": True,
+                        b"diff": False,
+                        b"merge": False,
+                        b"text": False,
+                    },
+                )
+            ],
+        )
+
+    def test_defined_macro(self):
+        entries = list(
+            parse_git_attributes(
+                BytesIO(b"[attr]custom -diff -text\n*.dat custom\n")
+            )
+        )
+        self.assertEqual(
+            entries,
+            [(b"*.dat", {b"custom": True, b"diff": False, b"text": False})],
+        )
+
+    def test_macro_expansion_order(self):
+        entries = list(parse_git_attributes(BytesIO(b"*.a binary text\n")))
+        self.assertTrue(entries[0][1][b"text"])
+        entries = list(parse_git_attributes(BytesIO(b"*.b text binary\n")))
+        self.assertFalse(entries[0][1][b"text"])
+
+
 class FileOperationsTests(TestCase):
     """Test file operations."""
 
@@ -435,7 +473,7 @@ class FileOperationsTests(TestCase):
         # Check second pattern
         pattern, attrs = patterns[1]
         self.assertEqual(pattern.pattern, b"*.jpg")
-        self.assertEqual(attrs, {b"text": False, b"binary": True})
+        self.assertEqual(attrs, {b"text": False, b"binary": True, b"diff": False, b"merge": False})
 
     def test_parse_gitattributes_file_skips_malformed_pattern(self):
         """A malformed line is logged and skipped; the rest of the file still loads."""
@@ -606,7 +644,7 @@ class GitAttributesTests(TestCase):
         self.assertEqual(attrs, {b"text": True})
 
         attrs = ga.match_path(b"file.bin")
-        self.assertEqual(attrs, {b"text": False, b"binary": True})
+        self.assertEqual(attrs, {b"text": False, b"binary": True, b"diff": False, b"merge": False})
 
     def test_from_path(self):
         """Test creating GitAttributes from directory path."""

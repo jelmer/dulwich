@@ -95,6 +95,27 @@ def parse_git_attributes(
      (b'*.tar.*.asc', {'filter': False, 'diff': False, 'merge': 'binary', 'text': False}),
      (b'*.dsc', {'filter': False, 'diff': None, 'merge': 'binary', 'text': None})]
     """
+    # Macro attributes ("[attr]name attr...") expand to the attributes in
+    # their definition when set. "binary" is a built-in macro in git.
+    macros: dict[bytes, dict[bytes, AttributeValue]] = {
+        b"binary": {b"diff": False, b"merge": False, b"text": False}
+    }
+
+    def expand(
+        attrs: list[tuple[bytes, AttributeValue]],
+    ) -> dict[bytes, AttributeValue]:
+        expanded: dict[bytes, AttributeValue] = {}
+        for name, value in attrs:
+            if value is True and name in macros:
+                # The macro itself stays set, as in git. Expansion
+                # happens at the macro's position on the line, so
+                # attributes before/after it override in line order.
+                expanded[name] = True
+                expanded.update(macros[name])
+            else:
+                expanded[name] = value
+        return expanded
+
     for line in f:
         line = line.strip()
 
@@ -108,7 +129,13 @@ def parse_git_attributes(
 
         pattern, *attrs = line.split()
 
-        yield (pattern, {k: v for k, v in (_parse_attr(a) for a in attrs)})
+        if pattern.startswith(b"[attr]") and len(pattern) > len(b"[attr]"):
+            macros[pattern[len(b"[attr]") :]] = {
+                k: v for k, v in (_parse_attr(a) for a in attrs)
+            }
+            continue
+
+        yield (pattern, expand([_parse_attr(a) for a in attrs]))
 
 
 def _translate_pattern(pattern: bytes, base: bytes = b"") -> bytes:

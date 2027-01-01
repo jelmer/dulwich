@@ -550,8 +550,18 @@ def read_pkt_refs_v2(
 
 def read_pkt_refs_v1(
     pkt_seq: Iterable[bytes],
+    extra_have: set[ObjectID] | None = None,
 ) -> tuple[dict[Ref, ObjectID], set[bytes]]:
-    """Read references using protocol version 1."""
+    """Read references using protocol version 1.
+
+    Args:
+      pkt_seq: Packets sent by the server
+      extra_have: Set to add the ``.have`` lines to. These are objects that
+        the server has, e.g. through alternates, but doesn't have a ref for.
+
+    Returns:
+      Tuple with refs and server capabilities
+    """
     server_capabilities = None
     refs: dict[Ref, ObjectID] = {}
     # Receive refs from server
@@ -561,13 +571,16 @@ def read_pkt_refs_v1(
             raise GitProtocolError(ref.decode("utf-8", "replace"))
         if server_capabilities is None:
             (ref, server_capabilities) = extract_capabilities(ref)
+        if ref == b".have":
+            if extra_have is not None:
+                extra_have.add(ObjectID(sha))
+            continue
         refs[Ref(ref)] = ObjectID(sha)
 
-    if len(refs) == 0:
+    if server_capabilities is None:
         return {}, set()
     if refs == {CAPABILITIES_REF: ZERO_SHA}:
         refs = {}
-    assert server_capabilities is not None
     return refs, set(server_capabilities)
 
 
@@ -829,11 +842,12 @@ class _v1ReceivePackHeader:
         old_refs: Mapping[Ref, ObjectID],
         new_refs: Mapping[Ref, ObjectID],
         push_options: Sequence[bytes] | None = None,
+        extra_have: Iterable[ObjectID] = (),
     ) -> None:
         self.want: set[ObjectID] = set()
         self.have: set[ObjectID] = set()
         self._it = self._handle_receive_pack_head(
-            capabilities, old_refs, new_refs, push_options
+            capabilities, old_refs, new_refs, push_options, extra_have
         )
         self.sent_capabilities = False
 
@@ -846,6 +860,7 @@ class _v1ReceivePackHeader:
         old_refs: Mapping[Ref, ObjectID],
         new_refs: Mapping[Ref, ObjectID],
         push_options: Sequence[bytes] | None = None,
+        extra_have: Iterable[ObjectID] = (),
     ) -> Iterator[bytes | None]:
         """Handle the head of a 'git-receive-pack' request.
 
@@ -854,11 +869,13 @@ class _v1ReceivePackHeader:
           old_refs: Old refs, as received from the server
           new_refs: Refs to change
           push_options: Optional list of push options to send to the server
+          extra_have: Objects the server has without having a ref for them
 
         Returns:
           (have, want) tuple
         """
         self.have = {x for x in old_refs.values() if not x == ZERO_SHA}
+        self.have.update(extra_have)
 
         for refname in new_refs:
             if not isinstance(refname, bytes):
@@ -2170,9 +2187,12 @@ class TraditionalGitClient(GitClient):
         """
         self.protocol_version = DEFAULT_GIT_PROTOCOL_VERSION_SEND
         proto, _unused_can_read, stderr = self._connect(b"receive-pack", path)
+        extra_have: set[ObjectID] = set()
         with proto:
             try:
-                old_refs, server_capabilities = read_pkt_refs_v1(proto.read_pkt_seq())
+                old_refs, server_capabilities = read_pkt_refs_v1(
+                    proto.read_pkt_seq(), extra_have
+                )
             except HangupException as exc:
                 raise _remote_error_from_stderr(stderr) from exc
             (
@@ -2245,6 +2265,7 @@ class TraditionalGitClient(GitClient):
                 old_refs,
                 new_refs,
                 push_options=push_options,
+                extra_have=extra_have,
             )
 
             for pkt in header_handler:
@@ -4720,6 +4741,7 @@ class AbstractHttpGitClient(GitClient):
         base_url: str,
         protocol_version: int | None = None,
         ref_prefix: Sequence[bytes] | None = None,
+        extra_have: set[ObjectID] | None = None,
     ) -> tuple[
         dict[Ref, ObjectID | None],
         set[bytes],
@@ -4847,7 +4869,7 @@ class AbstractHttpGitClient(GitClient):
                         (
                             refs_v1,
                             server_capabilities,
-                        ) = read_pkt_refs_v1(proto.read_pkt_seq())
+                        ) = read_pkt_refs_v1(proto.read_pkt_seq(), extra_have)
                         # Convert v1 refs to Optional type
                         refs = _to_optional_dict(refs_v1)
                         # TODO: split_peeled_refs should accept Optional values
@@ -4974,8 +4996,9 @@ class AbstractHttpGitClient(GitClient):
 
         """
         url = self._get_url(path)
+        extra_have: set[ObjectID] = set()
         old_refs, server_capabilities, url, _symrefs, _peeled = (
-            self._discover_references(b"git-receive-pack", url)
+            self._discover_references(b"git-receive-pack", url, extra_have=extra_have)
         )
         (
             negotiated_capabilities,
@@ -5025,6 +5048,7 @@ class AbstractHttpGitClient(GitClient):
             old_refs_typed,
             new_refs,
             push_options=push_options,
+            extra_have=extra_have,
         )
         header_pkts = [pkt_line(pkt) for pkt in header_handler]
 

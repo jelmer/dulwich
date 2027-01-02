@@ -4616,7 +4616,7 @@ def default_urllib3_manager(
             proxy_auth_callback=proxy_auth_callback,
         )
 
-    return base_manager
+    return base_manager  # type: ignore[no-any-return, unused-ignore]
 
 
 def check_for_proxy_bypass(base_url: str | None) -> bool:

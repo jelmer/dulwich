@@ -1,5 +1,8 @@
 1.2.23	UNRELEASED
 
+ * Fix checkout and switch using a tag's tree when selecting a local branch
+   with the same name. (#2662)
+
  * Support X.509 signatures in ``verify_commit`` and ``verify_tag``.
    (Jelmer Vernooĳ)
 

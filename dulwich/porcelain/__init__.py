@@ -6100,6 +6100,14 @@ def update_head(
             r.refs.set_symbolic_ref(HEADREF, to_set)
 
 
+def _existing_checkout_branch(repo: Repo, target: bytes) -> Ref | None:
+    refs = repo.refs.keys()
+    if target in refs and not target.startswith(LOCAL_BRANCH_PREFIX):
+        return None
+    branch_ref = local_branch_name(target)
+    return branch_ref if branch_ref in refs else None
+
+
 def checkout(
     repo: str | os.PathLike[str] | Repo | None = None,
     target: str | bytes | Commit | Tag | None = None,
@@ -6214,7 +6222,10 @@ def checkout(
         assert (
             original_target is not None
         )  # Guaranteed by earlier check for normal checkout
-        target_commit = parse_commit(r, original_target)
+        branch_ref = None
+        if not new_branch and isinstance(original_target, str | bytes):
+            branch_ref = _existing_checkout_branch(r, target_bytes)
+        target_commit = parse_commit(r, branch_ref or original_target)
         target_tree_id = target_commit.tree
 
         # Get current HEAD tree for comparison
@@ -6246,31 +6257,12 @@ def checkout(
                 except ValueError:
                     # Invalid remote ref format, skip tracking setup
                     pass
+        elif branch_ref:
+            # It's a branch - update HEAD symbolically
+            update_head(r, branch_ref)
         else:
-            # Check if target is a branch name (with or without refs/heads/ prefix)
-            branch_ref = None
-            if (
-                isinstance(original_target, str | bytes)
-                and target_bytes in r.refs.keys()
-            ):
-                if target_bytes.startswith(LOCAL_BRANCH_PREFIX):
-                    branch_ref = target_bytes
-            else:
-                # Try adding refs/heads/ prefix
-                potential_branch = (
-                    _make_branch_ref(target_bytes)
-                    if isinstance(original_target, str | bytes)
-                    else None
-                )
-                if potential_branch in r.refs.keys():
-                    branch_ref = potential_branch
-
-            if branch_ref:
-                # It's a branch - update HEAD symbolically
-                update_head(r, branch_ref)
-            else:
-                # It's a tag, other ref, or commit SHA - detached HEAD
-                update_head(r, target_commit.id.decode("ascii"), detached=True)
+            # It's a tag, other ref, or commit SHA - detached HEAD
+            update_head(r, target_commit.id.decode("ascii"), detached=True)
 
 
 def restore(
@@ -6459,7 +6451,10 @@ def switch(
             create = create.encode(DEFAULT_ENCODING)
 
         # Parse the target to get the commit
-        target_commit = parse_commit(r, original_target)
+        branch_ref = None
+        if not create and not detach and isinstance(original_target, str | bytes):
+            branch_ref = _existing_checkout_branch(r, target_bytes)
+        target_commit = parse_commit(r, branch_ref or original_target)
         target_tree_id = target_commit.tree
 
         # Get current HEAD tree for comparison
@@ -6494,35 +6489,16 @@ def switch(
         elif detach:
             # Detached HEAD mode
             update_head(r, target_commit.id.decode("ascii"), detached=True)
+        elif branch_ref:
+            # It's a branch - update HEAD symbolically
+            update_head(r, branch_ref)
         else:
-            # Check if target is a branch name (with or without refs/heads/ prefix)
-            branch_ref = None
-            if (
-                isinstance(original_target, str | bytes)
-                and target_bytes in r.refs.keys()
-            ):
-                if target_bytes.startswith(LOCAL_BRANCH_PREFIX):
-                    branch_ref = target_bytes
-            else:
-                # Try adding refs/heads/ prefix
-                potential_branch = (
-                    _make_branch_ref(target_bytes)
-                    if isinstance(original_target, str | bytes)
-                    else None
-                )
-                if potential_branch in r.refs.keys():
-                    branch_ref = potential_branch
-
-            if branch_ref:
-                # It's a branch - update HEAD symbolically
-                update_head(r, branch_ref)
-            else:
-                # It's a tag, other ref, or commit SHA
-                # In git switch, this would be an error unless --detach is used
-                raise CheckoutError(
-                    f"'{target_bytes.decode(DEFAULT_ENCODING)}' is not a branch. "
-                    "Use detach=True to switch to a commit in detached HEAD state."
-                )
+            # It's a tag, other ref, or commit SHA
+            # In git switch, this would be an error unless --detach is used
+            raise CheckoutError(
+                f"'{target_bytes.decode(DEFAULT_ENCODING)}' is not a branch. "
+                "Use detach=True to switch to a commit in detached HEAD state."
+            )
 
 
 def reset_file(

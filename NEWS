@@ -3,7 +3,14 @@
  * Fix checkout and switch using a tag's tree when selecting a local branch
    with the same name. (#2662)
 
+ * Support X.509 signatures in ``verify_commit`` and ``verify_tag``.
+   (Jelmer Vernooĳ)
+
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
+
+ * Don't send objects that the server already has through alternates when
+   pushing. Only the last ``.have`` line of the server was used.
+   (Jelmer Vernooĳ)
 
  * Fix ``write_pack`` and ``write_pack_objects`` ignoring
    ``delta_window_size`` and always using the default window.
@@ -57,9 +64,16 @@
    contained the bytes ``00001c`` or started with ``001c``. A batch update
    would then drop those refs permanently. (Jelmer Vernooĳ)
 
+ * SECURITY: ``verify_commit`` and ``verify_tag`` now raise
+   ``UntrustedSignature`` for unsigned objects. (Jelmer Vernooĳ)
+
  * Support bundles for SHA-256 repositories. The ``object-format``
    capability was ignored when reading or fetching from a bundle and not
    written when creating one. (Jelmer Vernooĳ, #2640)
+
+ * SECURITY: An empty ``keyids`` list now trusts no keys rather than all of
+   them when verifying signatures, and blank key ids raise ``ValueError``.
+   (Jelmer Vernooĳ)
 
  * Fix ``MemoryObjectStore`` and ``MemoryRepo.init_bare`` storing objects
    under their SHA-1 id when using SHA-256. (Jelmer Vernooĳ)
@@ -67,6 +81,11 @@
  * Allow file names with colons in ``dulwich archive`` and ``tar_stream``
    again. NTFS spellings of ``.git``, such as ``.git:foo`` and ``git~1``,
    are still rejected. (Jelmer Vernooĳ, #2597)
+
+ * SECURITY: Fix signature verification accepting an untrusted OpenPGP or
+   X.509 key when trusted key ids were given, if the signer used a crafted
+   user id or a trusted id happened to end in ``00``. Only affects the
+   ``gpg`` and ``gpgsm`` command-line vendors. (Jelmer Vernooĳ)
 
 1.2.22	2026-11-24
 

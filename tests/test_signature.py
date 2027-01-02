@@ -39,10 +39,12 @@ from dulwich.signature import (
     GPGCliSignatureVendor,
     GPGSignatureVendor,
     PySequoiaSignatureVendor,
+    SignatureVerifier,
     SSHCliSignatureVendor,
     SSHSigSignatureVendor,
     UntrustedSignature,
     X509SignatureVendor,
+    _parse_status_fingerprints,
     detect_signature_format,
     get_signature_vendor,
     get_signature_vendor_for_signature,
@@ -161,6 +163,14 @@ class GPGSignatureVendorTests(unittest.TestCase):
 
         with self.assertRaises(BadSignature):
             vendor.verify(test_data, invalid_signature)
+
+    def test_empty_keyids_trusts_nobody(self) -> None:
+        """An empty list of trusted keys is not the same as no restriction."""
+        result = mock.Mock(signatures=[mock.Mock(fpr="AAAA1111")])
+        with mock.patch.object(gpg.Context, "verify", return_value=(None, result)):
+            GPGSignatureVendor().verify(b"data", b"signature")
+            with self.assertRaises(UntrustedSignature):
+                GPGSignatureVendor(keyids=[]).verify(b"data", b"signature")
 
     def test_sign_with_keyid(self) -> None:
         """Test signing with a specific key ID.
@@ -350,6 +360,25 @@ class KeyIDMatchingTests(unittest.TestCase):
         # Should not raise.
         self._run_with_status(vendor, self._validsig(fpr))
 
+    def test_empty_keyids_trusts_nobody(self) -> None:
+        """An empty list of trusted keys is not the same as no restriction."""
+        status = self._validsig("AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555")
+        for cls in (GPGCliSignatureVendor, X509SignatureVendor):
+            with self.subTest(cls=cls):
+                self._run_with_status(cls(), status)
+                with self.assertRaises(UntrustedSignature):
+                    self._run_with_status(cls(keyids=[]), status)
+
+    def test_blank_keyid_rejected(self) -> None:
+        """A blank key ID would be a suffix of every fingerprint.
+
+        The check is in SignatureVerifier.__init__, so it applies to every
+        subclass.
+        """
+        for keyid in ("", " "):
+            with self.subTest(keyid=keyid), self.assertRaises(ValueError):
+                SignatureVerifier(keyids=[keyid])
+
     def test_gpg_ignores_spoofed_user_id_on_stderr(self) -> None:
         """A trusted id echoed in the signer-controlled user id is not trusted."""
         vendor = GPGCliSignatureVendor(keyids=["DEADBEEF1234"])
@@ -372,6 +401,46 @@ class KeyIDMatchingTests(unittest.TestCase):
         stderr = b"gpgsm: Good signature from CN = DEADBEEF1234\n"
         with self.assertRaises(UntrustedSignature):
             self._run_with_status(vendor, status, stderr=stderr)
+
+    def test_gpg_accepts_primary_key_for_subkey_signature(self) -> None:
+        """Trusting the primary key covers signatures made by its subkeys."""
+        primary = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        subkey = "9999AAAA8888BBBB7777CCCC6666DDDD5555EEEE"
+        vendor = GPGCliSignatureVendor(keyids=[primary])
+        self._run_with_status(vendor, self._validsig(subkey, primary))
+
+    def test_gpg_ignores_status_line_embedded_in_user_id(self) -> None:
+        """Only a newline ends a status line, not other Unicode line breaks."""
+        trusted = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        signer = "9999AAAA8888BBBB7777CCCC6666DDDD5555EEEE"
+        for separator in ("\u2028", "\u2029", "\x85"):
+            with self.subTest(separator=separator):
+                injected = f"{separator}[GNUPG:] VALIDSIG {trusted} x"
+                status = (
+                    f"[GNUPG:] GOODSIG {signer[-16:]} evil{injected}\n".encode()
+                    + self._validsig(signer)
+                )
+                vendor = GPGCliSignatureVendor(keyids=[trusted])
+                with self.assertRaises(UntrustedSignature):
+                    self._run_with_status(vendor, status)
+
+    def test_x509_ignores_signature_class(self) -> None:
+        """gpgsm ends VALIDSIG with the signature class, not a fingerprint."""
+        signer = "DF9A9C2E76745A44C6EA5D202D15A0A6F7368C8A"
+        status = (
+            f"[GNUPG:] GOODSIG {signer} /CN=mallory\n"
+            f"[GNUPG:] VALIDSIG {signer} 2026-12-26 20261226T102046 "
+            "20271226T102046 0 0 1 8 00\n"
+        ).encode()
+        self.assertEqual([signer], _parse_status_fingerprints(status))
+        vendor = X509SignatureVendor(keyids=[signer])
+        self._run_with_status(vendor, status)
+
+        vendor = X509SignatureVendor(
+            keyids=["1972EE28BD6537249B49B9F1B2E2848821A2D700"]
+        )
+        with self.assertRaises(UntrustedSignature):
+            self._run_with_status(vendor, status)
 
 
 @unittest.skipUnless(
@@ -602,6 +671,26 @@ class SSHSigSignatureVendorTests(unittest.TestCase):
         with self.assertRaises(UntrustedSignature) as cm:
             vendor.verify(b"test data", b"fake signature")
         self.assertIn("allowedSignersFile", str(cm.exception))
+
+    def test_empty_keyids_trusts_nobody(self) -> None:
+        """An empty list of principals is not the same as no restriction."""
+        public_key = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9ok"
+            "Wi0dh2l9GKJl"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            allowed_signers = os.path.join(tmpdir, "allowed_signers")
+            for principal in ("alice@example.com", "*"):
+                with open(allowed_signers, "w") as f:
+                    f.write(f"{principal} {public_key}\n")
+                vendor = SSHSigSignatureVendor(
+                    allowed_signers_file=allowed_signers, keyids=[]
+                )
+                with self.subTest(principal=principal):
+                    with self.assertRaisesRegex(
+                        UntrustedSignature, "^No keys found for principals: $"
+                    ):
+                        vendor.verify(b"data", b"signature")
 
     def test_config_parsing(self) -> None:
         """Test parsing SSH config options."""
@@ -979,15 +1068,15 @@ class DetectSignatureFormatTests(unittest.TestCase):
         pgp_sig = b"-----BEGIN PGP SIGNATURE-----\nfoo\n-----END PGP SIGNATURE-----"
         self.assertEqual(detect_signature_format(pgp_sig), SIGNATURE_FORMAT_OPENPGP)
 
-    def test_detect_x509_signature_pkcs7(self) -> None:
-        """Test detecting X.509 PKCS7 signature format."""
-        x509_sig = b"-----BEGIN PKCS7-----\nfoo\n-----END PKCS7-----"
-        self.assertEqual(detect_signature_format(x509_sig), SIGNATURE_FORMAT_X509)
-
     def test_detect_x509_signature_signed_message(self) -> None:
         """Test detecting X.509 signed message format."""
         x509_sig = b"-----BEGIN SIGNED MESSAGE-----\nfoo\n-----END SIGNED MESSAGE-----"
         self.assertEqual(detect_signature_format(x509_sig), SIGNATURE_FORMAT_X509)
+
+    def test_detect_pkcs7_not_recognised(self) -> None:
+        """PKCS7 armor is not what gpgsm emits, so it is not recognised."""
+        with self.assertRaises(ValueError):
+            detect_signature_format(b"-----BEGIN PKCS7-----\nfoo\n-----END PKCS7-----")
 
     def test_unknown_signature_format(self) -> None:
         """Test that unknown format raises ValueError."""
@@ -1013,7 +1102,7 @@ class GetSignatureVendorForSignatureTests(unittest.TestCase):
 
     def test_get_vendor_for_x509_signature(self) -> None:
         """Test getting vendor for X.509 signature."""
-        x509_sig = b"-----BEGIN PKCS7-----\nfoo\n-----END PKCS7-----"
+        x509_sig = b"-----BEGIN SIGNED MESSAGE-----\nfoo\n-----END SIGNED MESSAGE-----"
         vendor = get_signature_vendor_for_signature(x509_sig)
         self.assertIsInstance(vendor, X509SignatureVendor)
 

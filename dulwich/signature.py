@@ -61,13 +61,36 @@ __all__ = [
 ]
 
 
+def _status_lines(status: bytes) -> list[list[str]]:
+    """Split gpg/gpgsm --status-fd output into the fields of each status line.
+
+    Status lines can contain text from the signer's user ID, in which gpg only
+    escapes ASCII control characters. Lines are therefore split on newlines
+    only, rather than on every Unicode line boundary.
+
+    Args:
+      status: Raw bytes written by gpg/gpgsm to the status file descriptor.
+
+    Returns:
+      List with the keyword and arguments of each status line.
+    """
+    prefix = b"[GNUPG:] "
+    lines = (line.rstrip(b"\r") for line in status.split(b"\n"))
+    return [
+        line[len(prefix) :].decode("utf-8", errors="replace").split()
+        for line in lines
+        if line.startswith(prefix)
+    ]
+
+
 def _parse_status_fingerprints(status: bytes) -> list[str]:
     """Extract signing key fingerprints from gpg/gpgsm --status-fd output.
 
     Only the VALIDSIG status line is consulted. Its first argument is the
-    fingerprint of the signing key and its last argument is the primary key
-    fingerprint; both are produced by gpg and are not attacker-controlled,
-    unlike the human-readable "Good signature from <user id>" text on stderr.
+    fingerprint of the signing key and, for gpg, its tenth argument is the
+    primary key fingerprint. gpgsm leaves out the tenth argument. Both are
+    produced by gpg and are not attacker-controlled, unlike the human-readable
+    "Good signature from <user id>" text on stderr.
 
     Args:
       status: Raw bytes written by gpg/gpgsm to the status file descriptor.
@@ -76,14 +99,11 @@ def _parse_status_fingerprints(status: bytes) -> list[str]:
       List of fingerprints found (signing key and primary key).
     """
     fingerprints: list[str] = []
-    prefix = "[GNUPG:] "
-    for line in status.decode("utf-8", errors="replace").splitlines():
-        if not line.startswith(prefix):
-            continue
-        fields = line[len(prefix) :].split()
+    for fields in _status_lines(status):
         if len(fields) >= 2 and fields[0] == "VALIDSIG":
             fingerprints.append(fields[1])
-            fingerprints.append(fields[-1])
+            if len(fields) > 10:
+                fingerprints.append(fields[10])
     return fingerprints
 
 
@@ -188,9 +208,15 @@ class SignatureVerifier:
 
         Args:
           keyids: Optional iterable of trusted key IDs/fingerprints.
-                 If provided, only signatures from these keys will be trusted.
+                 If provided, only signatures from these keys will be trusted;
+                 an empty iterable means that no key is trusted.
+
+        Raises:
+          ValueError: if one of the key IDs is blank
         """
         self.keyids = list(keyids) if keyids is not None else None
+        if self.keyids is not None and not all(k.strip() for k in self.keyids):
+            raise ValueError("Trusted key IDs can not be blank")
 
     @classmethod
     def available(cls) -> bool:
@@ -350,7 +376,7 @@ class GPGSignatureVendor(SignatureSigner, SignatureVerifier):
                                     f"minimum required level {self.min_trust_level}"
                                 )
 
-                if self.keyids:
+                if self.keyids is not None:
                     keys = [ctx.get_key(key) for key in self.keyids]
                     for key in keys:
                         for subkey in key.subkeys:
@@ -493,7 +519,7 @@ class GPGCliSignatureVendor(SignatureSigner, SignatureVerifier):
                 ) from e
 
             # If keyids are specified, check that the signature was made by one of them
-            if self.keyids:
+            if self.keyids is not None:
                 # Read the signing key from gpg's machine-readable status output
                 # (--status-fd) rather than the human-readable stderr. The
                 # VALIDSIG status line carries the signing key fingerprint and
@@ -551,7 +577,8 @@ class PySequoiaSignatureVendor(SignatureSigner, SignatureVerifier):
         SignatureVerifier.__init__(self, keyids)
         self.secret_keys = list(secret_keys)
         self.certs = list(certs) + [
-            tsk.extract_certificate() for tsk in self.secret_keys
+            tsk.extract_certificate()  # type: ignore[attr-defined, unused-ignore]
+            for tsk in self.secret_keys
         ]
         self.password = password
 
@@ -591,7 +618,10 @@ class PySequoiaSignatureVendor(SignatureSigner, SignatureVerifier):
             tsk = self.secret_keys[0]
         else:
             for tsk in self.secret_keys:
-                if _keyid_matches(tsk.extract_certificate().fingerprint, keyid):
+                if _keyid_matches(
+                    tsk.extract_certificate().fingerprint,  # type: ignore[attr-defined, unused-ignore]
+                    keyid,
+                ):
                     break
             else:
                 raise ValueError(f"No secret key available for {keyid}")
@@ -630,7 +660,7 @@ class PySequoiaSignatureVendor(SignatureSigner, SignatureVerifier):
                 "OpenPGP signature verification failed: no signatures found"
             )
 
-        if self.keyids:
+        if self.keyids is not None:
             signing_keys: list[str] = []
             for valid_sig in result.valid_sigs:
                 signing_keys.extend([valid_sig.signing_key, valid_sig.certificate])
@@ -774,7 +804,7 @@ class X509SignatureVendor(SignatureSigner, SignatureVerifier):
                 ) from e
 
             # If keyids are specified, check that the signature was made by one of them
-            if self.keyids:
+            if self.keyids is not None:
                 # Read the certificate fingerprint from gpgsm's machine-readable
                 # status output (--status-fd) instead of the human-readable
                 # "Good signature from <subject>" line on stderr. The subject DN
@@ -942,10 +972,10 @@ class SSHSigSignatureVendor(SignatureVerifier):
 
         Returns:
           True if any signer principal matches any allowed principal, or if
-          signer_principals is "*" (wildcard)
+          signer_principals is "*" (wildcard) and any principal is allowed
         """
         if signer_principals == "*":
-            return True
+            return bool(allowed_principals)
 
         # Split comma-separated principals
         signer_principal_list = [p.strip() for p in signer_principals.split(",")]
@@ -1160,7 +1190,7 @@ class SSHSigSignatureVendor(SignatureVerifier):
         all_signers = self._load_allowed_signers_file(self.allowed_signers_file)
 
         # Filter by principals if keyids are specified
-        if self.keyids:
+        if self.keyids is not None:
             filtered_signers = [
                 s
                 for s in all_signers
@@ -1542,10 +1572,9 @@ def detect_signature_format(signature: bytes) -> str:
     if signature.startswith(b"-----BEGIN PGP SIGNATURE-----"):
         return SIGNATURE_FORMAT_OPENPGP
 
-    # X.509 signatures (S/MIME format)
-    if signature.startswith(
-        (b"-----BEGIN SIGNED MESSAGE-----", b"-----BEGIN PKCS7-----")
-    ):
+    # X.509 signatures: gpgsm (and C git's gpg-interface) emit -----BEGIN
+    # SIGNED MESSAGE----- for detached CMS SignedData.
+    if signature.startswith(b"-----BEGIN SIGNED MESSAGE-----"):
         return SIGNATURE_FORMAT_X509
 
     raise ValueError("Unable to detect signature format")

@@ -5,6 +5,10 @@
 
  * Drop support for Python 3.10. (Jelmer Vernooĳ)
 
+ * Don't send objects that the server already has through alternates when
+   pushing. Only the last ``.have`` line of the server was used.
+   (Jelmer Vernooĳ)
+
  * Fix ``write_pack`` and ``write_pack_objects`` ignoring
    ``delta_window_size`` and always using the default window.
    (Jelmer Vernooĳ, #2660)

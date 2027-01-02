@@ -881,6 +881,27 @@ class GitClientTests(TestCase):
             client.read_pkt_refs_v1([b"ERR An error occurred on the git server"])
         self.assertEqual("An error occurred on the git server", str(cm.exception))
 
+    def test_read_pkt_refs_v1_extra_have(self):
+        extra_have = set()
+        self.assertEqual(
+            ({b"refs/heads/main": b"c" * 40}, {b"report-status"}),
+            client.read_pkt_refs_v1(
+                [
+                    b"a" * 40 + b" .have\0report-status\n",
+                    b"b" * 40 + b" .have\n",
+                    b"c" * 40 + b" refs/heads/main\n",
+                ],
+                extra_have,
+            ),
+        )
+        self.assertEqual({b"a" * 40, b"b" * 40}, extra_have)
+
+    def test_read_pkt_refs_v1_only_extra_have(self):
+        self.assertEqual(
+            ({}, {b"report-status"}),
+            client.read_pkt_refs_v1([b"a" * 40 + b" .have\0report-status\n"]),
+        )
+
     def test_read_pkt_refs_v2_error(self):
         with self.assertRaises(errors.GitProtocolError) as cm:
             client.read_pkt_refs_v2([b"ERR An error occurred on the git server"])
@@ -2281,7 +2302,12 @@ class HttpGitClientTests(TestCase):
 
         class _Client(HttpGitClient):
             def _discover_references(
-                self, service, base_url, protocol_version=None, ref_prefix=None
+                self,
+                service,
+                base_url,
+                protocol_version=None,
+                ref_prefix=None,
+                extra_have=None,
             ):
                 refs = {
                     b"refs/heads/master": (b"310ca9477129b8586fa2afc779c1f57cf64bba6c")

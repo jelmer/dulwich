@@ -44,6 +44,7 @@ from dulwich.signature import (
     SSHSigSignatureVendor,
     UntrustedSignature,
     X509SignatureVendor,
+    _parse_status_fingerprints,
     detect_signature_format,
     get_signature_vendor,
     get_signature_vendor_for_signature,
@@ -400,6 +401,46 @@ class KeyIDMatchingTests(unittest.TestCase):
         stderr = b"gpgsm: Good signature from CN = DEADBEEF1234\n"
         with self.assertRaises(UntrustedSignature):
             self._run_with_status(vendor, status, stderr=stderr)
+
+    def test_gpg_accepts_primary_key_for_subkey_signature(self) -> None:
+        """Trusting the primary key covers signatures made by its subkeys."""
+        primary = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        subkey = "9999AAAA8888BBBB7777CCCC6666DDDD5555EEEE"
+        vendor = GPGCliSignatureVendor(keyids=[primary])
+        self._run_with_status(vendor, self._validsig(subkey, primary))
+
+    def test_gpg_ignores_status_line_embedded_in_user_id(self) -> None:
+        """Only a newline ends a status line, not other Unicode line breaks."""
+        trusted = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
+        signer = "9999AAAA8888BBBB7777CCCC6666DDDD5555EEEE"
+        for separator in ("\u2028", "\u2029", "\x85"):
+            with self.subTest(separator=separator):
+                injected = f"{separator}[GNUPG:] VALIDSIG {trusted} x"
+                status = (
+                    f"[GNUPG:] GOODSIG {signer[-16:]} evil{injected}\n".encode()
+                    + self._validsig(signer)
+                )
+                vendor = GPGCliSignatureVendor(keyids=[trusted])
+                with self.assertRaises(UntrustedSignature):
+                    self._run_with_status(vendor, status)
+
+    def test_x509_ignores_signature_class(self) -> None:
+        """gpgsm ends VALIDSIG with the signature class, not a fingerprint."""
+        signer = "DF9A9C2E76745A44C6EA5D202D15A0A6F7368C8A"
+        status = (
+            f"[GNUPG:] GOODSIG {signer} /CN=mallory\n"
+            f"[GNUPG:] VALIDSIG {signer} 2026-12-26 20261226T102046 "
+            "20271226T102046 0 0 1 8 00\n"
+        ).encode()
+        self.assertEqual([signer], _parse_status_fingerprints(status))
+        vendor = X509SignatureVendor(keyids=[signer])
+        self._run_with_status(vendor, status)
+
+        vendor = X509SignatureVendor(
+            keyids=["1972EE28BD6537249B49B9F1B2E2848821A2D700"]
+        )
+        with self.assertRaises(UntrustedSignature):
+            self._run_with_status(vendor, status)
 
 
 @unittest.skipUnless(
